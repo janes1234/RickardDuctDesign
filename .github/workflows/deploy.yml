@@ -1,6 +1,6 @@
-# Builds the engine and the client and publishes the client to GitHub Pages
-# on every push to main. Also runs the engine tests first: a failing test
-# stops the deploy.
+# Tests and builds the client and publishes it to GitHub Pages on every push
+# to main. A failing test stops the deploy. (engine/ is kept local only, so it
+# is not built here.)
 name: Deploy to GitHub Pages
 
 on:
@@ -28,23 +28,16 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: |
-            engine/package-lock.json
-            client/package-lock.json
-
-      - name: Install engine
-        run: npm ci
-        working-directory: engine
-
-      - name: Test engine
-        run: npm test
-        working-directory: engine
+          cache-dependency-path: client/package-lock.json
 
       - name: Install client
         run: npm ci
         working-directory: client
 
-      # The client does not use the engine yet; it is tested above for when Design duct does.
+      - name: Test client
+        run: npm test
+        working-directory: client
+
       - name: Build client
         run: npm run build
         working-directory: client
