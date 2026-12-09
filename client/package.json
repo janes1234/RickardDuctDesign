@@ -1,0 +1,39 @@
+{
+  "name": "client",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "lint": "oxlint",
+    "test": "vitest run",
+    "preview": "vite preview",
+    "predev": "npm run copy:wasm",
+    "prebuild": "npm run copy:wasm",
+    "deploy": "npm test && npm run lint && npm run build && git push origin main",
+    "copy:wasm": "node -e \"require('fs').cpSync('node_modules/web-ifc/web-ifc.wasm','public/wasm/web-ifc.wasm');require('fs').cpSync('node_modules/web-ifc/web-ifc-mt.wasm','public/wasm/web-ifc-mt.wasm')\""
+  },
+  "dependencies": {
+    "@fontsource/ibm-plex-mono": "^5.3.0",
+    "@fontsource/ibm-plex-sans": "^5.3.0",
+    "@thatopen/components": "^3.6.0",
+    "@thatopen/components-front": "~3.6.2",
+    "@thatopen/fragments": "^3.6.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.187.0",
+    "web-ifc": "^0.0.81"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.187.0",
+    "@vitejs/plugin-react": "^6.1.2",
+    "oxlint": "^1.90.0",
+    "typescript": "~7.0.2",
+    "vite": "^8.3.6",
+    "vitest": "^5.1.2"
+  }
+}

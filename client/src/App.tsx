@@ -1,0 +1,486 @@
+// The app shell: toolbar on top; system stats and layers on the left; the BIM
+// workspace in the middle (with the controls help and user inputs floating in it);
+// view buttons and properties on the right. State lives here; the 3D/2D work is in
+// viewer/Viewer.ts.
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type * as THREE from 'three'
+import { exportModel, growDuct, uploadModel } from './api'
+import { ImportIcon } from './components/Icons'
+import { ControlsHelp } from './components/ControlsHelp'
+import { LayersPanel } from './components/LayersPanel'
+import { PropertiesPanel } from './components/PropertiesPanel'
+import { SystemStats } from './components/SystemStats'
+import { Splitter } from './components/Splitter'
+import { Toolbar } from './components/Toolbar'
+import { ToolPalette, type Tool } from './components/ToolPalette'
+import { UserInputs } from './components/UserInputs'
+import { ViewButtons } from './components/ViewButtons'
+import {
+  DEFAULT_INPUTS,
+  DIFFUSER_DEPTH,
+  type Equipment,
+  type EquipmentKind,
+  type GrowResult,
+  type Inputs,
+  type ModelInfo,
+  type Selection,
+  type ViewId,
+} from './types'
+import { THEME_KEY } from './viewer/theme'
+import { HIDDEN_BY_DEFAULT, Viewer, type PlaceSpec } from './viewer/Viewer'
+import './App.css'
+
+const EQUIPMENT_KEY = 'duct-design:equipment'
+const INPUTS_KEY = 'duct-design:inputs'
+const PANELS_KEY = 'duct-design:panels'
+
+/** How far (m, east) a paste or duplicate lands from the original. */
+const PASTE_STEP = 1
+
+/** "D7" after the highest D number in use, so names stay unique after deletes. */
+function nextName(kind: EquipmentKind, list: Equipment[]) {
+  const prefix = kind === 'diffuser' ? 'D' : 'AHU'
+  const re = new RegExp(`^${prefix}(\\d+)$`)
+  const max = Math.max(0, ...list.map((e) => Number(re.exec(e.name)?.[1] ?? 0)))
+  return `${prefix}${max + 1}`
+}
+
+function load<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key)
+    return raw ? { ...fallback, ...JSON.parse(raw) } : fallback
+  } catch {
+    return fallback
+  }
+}
+
+function currentTheme(): 'light' | 'dark' {
+  const t = document.documentElement.dataset.theme
+  if (t === 'light' || t === 'dark') return t
+  return matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+}
+
+/** What a new diffuser or AHU looks like, from the user inputs. */
+function placeSpec(kind: EquipmentKind, inputs: Inputs): PlaceSpec {
+  if (kind === 'diffuser') {
+    const s = inputs.diffuserSize / 1000
+    return { kind, size: { w: s, d: s, h: DIFFUSER_DEPTH }, aboveFloor: inputs.ceilingHeight }
+  }
+  return {
+    kind,
+    size: { w: inputs.ahuWidth / 1000, d: inputs.ahuDepth / 1000, h: inputs.ahuHeight / 1000 },
+    aboveFloor: 0,
+  }
+}
+
+/** The storeys as the panels need them. */
+const storeyList = (v: Viewer) => v.storeys.map((s) => ({ guid: s.guid, name: s.name, height: s.top - s.level, counts: s.counts }))
+
+type Status = { text: string; error?: boolean } | null
+
+export default function App() {
+  const workspace = useRef<HTMLDivElement>(null)
+  const viewer = useRef<Viewer | null>(null)
+
+  const [info, setInfo] = useState<ModelInfo | null>(null)
+  const [hasModel, setHasModel] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [status, setStatus] = useState<Status>(null)
+  const [view, setView] = useState<ViewId>('3d')
+  const [storeys, setStoreys] = useState<{ guid: string; name: string; height: number; counts: Record<string, number> }[]>([])
+  /** The storey every view is limited to: set by opening its plan. null: the whole building. */
+  const [focus, setFocus] = useState<string | null>(null)
+  const [equipment, setEquipment] = useState<Equipment[]>(() => {
+    const saved = load<{ list: Equipment[] }>(EQUIPMENT_KEY, { list: [] })
+    return Array.isArray(saved.list) ? saved.list : []
+  })
+  const [inputs, setInputs] = useState<Inputs>(() => load(INPUTS_KEY, DEFAULT_INPUTS))
+  const [selection, setSelection] = useState<Selection>(null)
+  const [tool, setTool] = useState<Tool>('select')
+  // The tool, as the viewer sees it: placing equipment or not.
+  const placing: EquipmentKind | null = tool === 'diffuser' || tool === 'ahu' ? tool : null
+  // Ducting: the tool is in; routing duct runs lands in the next step.
+  const ducting = tool === 'duct'
+  const clipboard = useRef<{ items: Equipment[]; pastes: number } | null>(null)
+  const [panels, setPanels] = useState(() => load(PANELS_KEY, { left: 232, right: 288 }))
+  const [preview, setPreview] = useState<'clear' | 'clash' | null>(null)
+  const [hidden, setHidden] = useState<Set<string>>(new Set(HIDDEN_BY_DEFAULT))
+  const [inputsOpen, setInputsOpen] = useState(false)
+  const [helpOpen, setHelpOpen] = useState(false)
+  const [theme, setTheme] = useState(currentTheme)
+  /** Ducts made bigger with "Increase size", by GlobalId. Kept in memory only: a proof of
+   *  concept that IfcOpenShell can change a part; it is not saved or exported. */
+  const [grown, setGrown] = useState<Map<string, GrowResult>>(() => new Map())
+  const [growing, setGrowing] = useState(false)
+
+  // The viewer's callbacks read the latest state through this.
+  const latest = useRef({ inputs, equipment })
+  useEffect(() => {
+    latest.current = { inputs, equipment }
+  }, [inputs, equipment])
+
+  // ── Viewer ──────────────────────────────────────────────────────────────────
+  useEffect(() => {
+    const v = new Viewer(workspace.current!, {
+      onSelect: (sel, add) =>
+        setSelection((prev) => {
+          if (!add) return sel
+          // Shift/Ctrl+click: toggle placed items in and out; empty space keeps what is there.
+          if (!sel) return prev
+          if (sel.kind === 'equipment' && prev?.kind === 'equipment') {
+            const id = sel.ids[0]
+            const ids = prev.ids.includes(id) ? prev.ids.filter((x) => x !== id) : [...prev.ids, id]
+            return ids.length ? { kind: 'equipment', ids } : null
+          }
+          return sel
+        }),
+      onPreview: setPreview,
+      onPlace: (kind: EquipmentKind, at: THREE.Vector3, storeyGuid: string) => {
+        const { inputs, equipment } = latest.current
+        const spec = placeSpec(kind, inputs)
+        const item: Equipment = {
+          id: crypto.randomUUID(),
+          kind,
+          name: nextName(kind, equipment),
+          storeyGuid,
+          at: v.toIfc(at),
+          size: spec.size,
+          airflowLps: kind === 'diffuser' ? inputs.diffuserAirflow : null,
+        }
+        setEquipment((list) => [...list, item])
+      },
+    })
+    viewer.current = v
+    if (import.meta.env.DEV) Object.assign(window, { viewer: v }) // for poking at it in the console
+    return () => {
+      viewer.current = null
+      v.dispose()
+    }
+  }, [])
+
+  useEffect(() => {
+    localStorage.setItem(EQUIPMENT_KEY, JSON.stringify({ list: equipment }))
+    if (hasModel) viewer.current?.setEquipment(equipment)
+  }, [equipment, hasModel, info])
+
+  useEffect(() => {
+    localStorage.setItem(PANELS_KEY, JSON.stringify(panels))
+  }, [panels])
+
+  useEffect(() => {
+    localStorage.setItem(INPUTS_KEY, JSON.stringify(inputs))
+  }, [inputs])
+
+  useEffect(() => {
+    viewer.current?.setPlacing(placing ? placeSpec(placing, inputs) : null)
+  }, [placing, inputs])
+
+  useEffect(() => {
+    void viewer.current?.highlight(selection)
+  }, [selection])
+
+  // ── Actions ─────────────────────────────────────────────────────────────────
+  const switchView = useCallback(async (v: ViewId) => {
+    // A plan focuses its storey; 3D and the sides then stay on that storey.
+    if (v.startsWith('plan:')) {
+      const guid = v.slice(5)
+      await viewer.current?.setFocus(guid)
+      setFocus(guid)
+    }
+    await viewer.current?.switchView(v)
+    setView(v)
+  }, [])
+
+  /** Back to the whole building: in 3D if a plan was open (a plan is always one storey). */
+  const showAllStoreys = useCallback(async () => {
+    await viewer.current?.setFocus(null)
+    setFocus(null)
+    const next = view.startsWith('plan:') ? '3d' : view
+    await viewer.current?.switchView(next)
+    setView(next)
+  }, [view])
+
+  const importIfc = useCallback(
+    async (file: File) => {
+      const v = viewer.current
+      if (!v || busy) return
+      setBusy(true)
+      setSelection(null)
+      setTool('select')
+      setHidden(new Set(HIDDEN_BY_DEFAULT))
+      setGrown(new Map())
+      setStoreys([])
+      setFocus(null)
+      setView('3d')
+      setStatus({ text: `Loading ${file.name} (${(file.size / 1e6).toFixed(1)} MB)…` })
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      // Both at once: the browser draws the model while IfcOpenShell reads it.
+      const [shown, read] = await Promise.allSettled([v.load(file.name, bytes), uploadModel(file)])
+      if (shown.status === 'rejected') {
+        setHasModel(false)
+        setInfo(null)
+        setStatus({ text: `Could not show ${file.name}: ${String(shown.reason?.message ?? shown.reason)}`, error: true })
+      } else if (read.status === 'rejected') {
+        setHasModel(true)
+        setInfo(null)
+        setStatus({
+          text: `${read.reason?.message ?? read.reason} Without it there are no storeys, properties or export.`,
+          error: true,
+        })
+      } else {
+        await v.setStoreys(read.value)
+        setHasModel(true)
+        setInfo(read.value)
+        setStoreys(storeyList(v))
+        setStatus(null)
+      }
+      setBusy(false)
+    },
+    [busy],
+  )
+
+  const exportIfc = useCallback(async () => {
+    if (!info) return
+    const known = new Set(info.storeys.map((s) => s.guid))
+    const items = equipment
+      .filter((e) => known.has(e.storeyGuid))
+      .map((e) => ({
+        kind: e.kind,
+        name: e.name,
+        storeyGuid: e.storeyGuid,
+        ...e.at,
+        width: e.size.w,
+        depth: e.size.d,
+        height: e.size.h,
+        airflowLps: e.airflowLps,
+      }))
+    setBusy(true)
+    setStatus({ text: 'Writing the IFC…' })
+    try {
+      const blob = await exportModel(info.id, items)
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(blob)
+      a.download = info.name.replace(/\.ifc$/i, '') + ' - Duct Design.ifc'
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(a.href), 10_000)
+      const skipped = equipment.length - items.length
+      setStatus(skipped ? { text: `${skipped} item(s) on storeys not in this model were left out.` } : null)
+    } catch (e) {
+      setStatus({ text: `Export failed: ${(e as Error).message}`, error: true })
+    }
+    setBusy(false)
+  }, [info, equipment])
+
+  /** Picks a tool; picking the current one again goes back to Select. Placing and
+   *  ducting need a plan view: from 3D or a side, go to the plan of the last storey used. */
+  const chooseTool = useCallback(
+    (next: Tool) => {
+      if (next !== 'select' && !hasModel) return
+      if (next === tool || next === 'select') return setTool('select')
+      setTool(next)
+      setSelection(null)
+      if (!view.startsWith('plan:')) {
+        const last = equipment.at(-1)?.storeyGuid
+        const target = storeys.find((s) => s.guid === last) ?? storeys[0]
+        if (target) void switchView(`plan:${target.guid}`)
+      }
+    },
+    [hasModel, tool, view, equipment, storeys, switchView],
+  )
+
+  const toggleLayers = useCallback((keys: string[], visible: boolean) => {
+    const v = viewer.current
+    for (const k of keys) {
+      if (k === 'design:duct') continue // no duct runs drawn yet: the toggle is ready for them
+      if (k.startsWith('design:')) v?.equipment.setKindVisible(k.slice(7) as EquipmentKind, visible)
+      else void v?.setLayerVisible(k, visible)
+    }
+    setHidden((prev) => {
+      const next = new Set(prev)
+      for (const k of keys) {
+        if (visible) next.delete(k)
+        else next.add(k)
+      }
+      return next
+    })
+  }, [])
+
+  /** "Increase size": the duct 1 m bigger again, from IfcOpenShell on the server. */
+  const growSelected = useCallback(
+    async (guid: string) => {
+      if (!info || growing) return
+      setGrowing(true)
+      try {
+        const r = await growDuct(info.id, guid, (grown.get(guid)?.steps ?? 0) + 1)
+        await viewer.current?.setGrown(guid, r.verts, r.faces)
+        setGrown((m) => new Map(m).set(guid, r))
+      } catch (e) {
+        setStatus({ text: `Could not resize the duct: ${(e as Error).message}`, error: true })
+      }
+      setGrowing(false)
+    },
+    [info, grown, growing],
+  )
+
+  const editEquipment = useCallback((id: string, patch: Partial<Equipment>) => {
+    setEquipment((list) => list.map((e) => (e.id === id ? { ...e, ...patch } : e)))
+  }, [])
+
+  const deleteEquipment = useCallback((id: string | string[]) => {
+    const gone = new Set(Array.isArray(id) ? id : [id])
+    setEquipment((list) => list.filter((e) => !gone.has(e.id)))
+    setSelection(null)
+  }, [])
+
+  const selectedIds = selection?.kind === 'equipment' ? selection.ids : []
+
+  /** Adds copies of `items`, `step` metres east, with fresh names; selects the copies. */
+  const addCopies = (items: Equipment[], step: number) => {
+    if (!items.length) return
+    const copies: Equipment[] = []
+    for (const e of items) {
+      copies.push({
+        ...e,
+        id: crypto.randomUUID(),
+        name: nextName(e.kind, [...equipment, ...copies]),
+        at: { ...e.at, x: e.at.x + step },
+      })
+    }
+    setEquipment([...equipment, ...copies])
+    setSelection({ kind: 'equipment', ids: copies.map((c) => c.id) })
+  }
+
+  const selectedItems = () => equipment.filter((e) => selectedIds.includes(e.id))
+
+
+  const toggleTheme = useCallback(() => {
+    const next = currentTheme() === 'dark' ? 'light' : 'dark'
+    document.documentElement.dataset.theme = next
+    localStorage.setItem(THEME_KEY, next)
+    setTheme(next)
+  }, [])
+
+  // ── Keyboard ────────────────────────────────────────────────────────────────
+  const fileInputClick = () => document.querySelector<HTMLInputElement>('.toolbar input[type=file]')?.click()
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase()
+      const mod = e.ctrlKey || e.metaKey
+      if (mod && key === 'o') {
+        e.preventDefault()
+        return fileInputClick()
+      }
+      const t = e.target as HTMLElement
+      if (t.closest('input, select, textarea')) return
+      if (mod && !e.altKey) {
+        if (key === 'a' && equipment.length) {
+          e.preventDefault()
+          setSelection({ kind: 'equipment', ids: equipment.map((x) => x.id) })
+        } else if (key === 'c' && selectedIds.length) {
+          clipboard.current = { items: selectedItems(), pastes: 0 }
+        } else if (key === 'x' && selectedIds.length) {
+          clipboard.current = { items: selectedItems(), pastes: -1 } // pasted back in place first
+          deleteEquipment(selectedIds)
+        } else if (key === 'v' && clipboard.current) {
+          e.preventDefault()
+          const c = clipboard.current
+          c.pastes++
+          addCopies(c.items, c.pastes * PASTE_STEP)
+        } else if (key === 'd' && selectedIds.length) {
+          e.preventDefault() // the browser's bookmark
+          addCopies(selectedItems(), PASTE_STEP)
+        }
+        return
+      }
+      if (e.altKey) return
+      if (key === 'escape') {
+        if (tool !== 'select') setTool('select')
+        else setSelection(null)
+      } else if ((key === 'delete' || key === 'backspace') && selectedIds.length) {
+        deleteEquipment(selectedIds)
+      } else if (key === 'v') chooseTool('select')
+      else if (key === 'd') chooseTool('diffuser')
+      else if (key === 'a') chooseTool('ahu')
+      else if (key === 'r') chooseTool('duct')
+      else if (key === 'f' && hasModel) void viewer.current?.fit()
+      else if (key === '3' && hasModel) void switchView('3d')
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
+
+  // ── Layout ──────────────────────────────────────────────────────────────────
+  const storeyName = (guid: string) => storeys.find((s) => s.guid === guid)?.name ?? 'Not in this model'
+  const planStorey = storeys.find((s) => view === `plan:${s.guid}`)
+  const focusStorey = storeys.find((s) => s.guid === focus)
+  const tooHigh =
+    placing === 'diffuser' && planStorey && inputs.ceilingHeight + DIFFUSER_DEPTH > planStorey.height
+      ? ` The ceiling height (${inputs.ceilingHeight} m) does not fit this storey (${planStorey.height.toFixed(2)} m to the next floor): lower it in User inputs.`
+      : ''
+  const hint = placing
+    ? planStorey
+      ? `Placing ${placing === 'diffuser' ? 'diffusers' : 'an AHU'}: click to place.${preview === 'clash' ? ' Something is in the way here.' : ''} Esc to stop.${tooHigh}`
+      : 'Placing works in plan views only. Pick a plan on the right.'
+    : ducting
+      ? 'Duct tool: drawing duct runs comes in the next step. Esc to stop.'
+      : null
+
+  return (
+    <div className="app" style={{ gridTemplateColumns: `${panels.left}px minmax(0, 1fr) ${panels.right}px` }}>
+      <Toolbar hasModel={hasModel} busy={busy} onImport={importIfc} onExport={exportIfc} theme={theme} onTheme={toggleTheme} />
+      <aside className="left">
+        <SystemStats info={info} equipment={equipment} storey={focusStorey?.name ?? null} />
+        <LayersPanel info={info} storey={focusStorey ?? null} hidden={hidden} onToggle={toggleLayers} />
+        <Splitter side="left" width={panels.left} onWidth={(left) => setPanels((p) => ({ ...p, left }))} />
+      </aside>
+      <main className="workspace" data-placing={placing ? preview ?? 'none' : undefined}>
+        <div ref={workspace} className="viewport" />
+        <ToolPalette tool={tool} disabled={!hasModel} onTool={chooseTool} />
+        {!hasModel && !busy && (
+          <div className="empty">
+            <p>Import an IFC model to start.</p>
+            <button className="primary" onClick={fileInputClick}>
+              <ImportIcon /> Import IFC
+            </button>
+          </div>
+        )}
+        {(status || hint) && (
+          <div className={`status${status?.error ? ' error' : ''}`} role="status">
+            {status?.text ?? hint}
+            {status?.error && (
+              <button className="link" onClick={() => setStatus(null)}>
+                Dismiss
+              </button>
+            )}
+          </div>
+        )}
+        <ControlsHelp open={helpOpen} onOpen={setHelpOpen} />
+        <UserInputs open={inputsOpen} onOpen={setInputsOpen} inputs={inputs} onChange={setInputs} />
+      </main>
+      <aside className="right">
+        <Splitter side="right" width={panels.right} onWidth={(right) => setPanels((p) => ({ ...p, right }))} />
+        <ViewButtons
+          view={view}
+          storeys={storeys}
+          focus={focus}
+          disabled={!hasModel || busy}
+          onView={switchView}
+          onAllStoreys={showAllStoreys}
+          onFit={() => void viewer.current?.fit()}
+        />
+        <PropertiesPanel
+          selection={selection}
+          modelId={info?.id ?? null}
+          equipment={equipment}
+          terminals={info?.terminals ?? []}
+          grown={grown}
+          growing={growing}
+          onGrow={growSelected}
+          storeyName={storeyName}
+          onEdit={editEquipment}
+          onDelete={deleteEquipment}
+        />
+      </aside>
+    </div>
+  )
+}

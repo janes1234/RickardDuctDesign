@@ -1,0 +1,147 @@
+// Line icons on a 16px grid, drawn like plan symbols: 1.5px stroke, currentColor.
+import type { ReactNode } from 'react'
+
+const Svg = ({ children }: { children: ReactNode }) => (
+  <svg
+    width="16"
+    height="16"
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.5"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden
+  >
+    {children}
+  </svg>
+)
+
+/** Down arrow: bring a model in. */
+export const ImportIcon = () => (
+  <Svg>
+    <path d="M8 2.5v11M3.5 9L8 13.5 12.5 9" />
+  </Svg>
+)
+
+/** Up arrow: send the model out. */
+export const ExportIcon = () => (
+  <Svg>
+    <path d="M8 13.5v-11M3.5 7L8 2.5 12.5 7" />
+  </Svg>
+)
+
+/** Ceiling diffuser as on a plan: square with its diagonals. */
+export const DiffuserIcon = () => (
+  <Svg>
+    <rect x="2.5" y="2.5" width="11" height="11" />
+    <path d="M2.5 2.5l11 11M13.5 2.5l-11 11" />
+  </Svg>
+)
+
+/** AHU: square casing with a fan wheel (hub, rim and blades). */
+export const AhuIcon = () => (
+  <Svg>
+    <rect x="1.5" y="1.5" width="13" height="13" rx="1.5" />
+    <circle cx="8" cy="8" r="4.5" />
+    <circle cx="8" cy="8" r="1.2" />
+    <path d="M8 3.5v3.3M8 9.2v3.3M3.5 8h3.3M9.2 8h3.3M4.8 4.8l2.35 2.35M8.85 8.85l2.35 2.35M11.2 4.8L8.85 7.15M7.15 8.85L4.8 11.2" strokeWidth="1" />
+  </Svg>
+)
+
+/** Ducting: a segmented elbow with a flange at each end. */
+export const DuctIcon = () => (
+  <Svg>
+    <path d="M3 13V9a6 6 0 0 1 6-6h4" />
+    <path d="M7 13v-3.5A2.5 2.5 0 0 1 9.5 7H13" />
+    <path d="M2 13.5h6M13.5 2v6" />
+    <path d="M3.9 6.1L7.4 8.3M6.1 3.9l2.2 3.5" strokeWidth="1" />
+  </Svg>
+)
+
+/** Select: an arrow pointer. */
+export const SelectIcon = () => (
+  <Svg>
+    <path d="M3.5 2l9 5.2-4 1-2 3.8z" />
+  </Svg>
+)
+
+/** User inputs: sliders. */
+export const SlidersIcon = () => (
+  <Svg>
+    <path d="M2 4.5h7M12 4.5h2M2 11.5h2M7 11.5h7" />
+    <circle cx="10.5" cy="4.5" r="1.5" />
+    <circle cx="5.5" cy="11.5" r="1.5" />
+  </Svg>
+)
+
+/** Controls: a keyboard. */
+export const KeyboardIcon = () => (
+  <Svg>
+    <rect x="1.5" y="4" width="13" height="8.5" rx="1.5" />
+    <path d="M4.5 7h.01M7 7h.01M9.5 7h.01M12 7h.01M5 10h6" />
+  </Svg>
+)
+
+/** Chevron; points up, rotate with CSS for down. */
+export const ChevronIcon = () => (
+  <Svg>
+    <path d="M4.5 10l3.5-3.5 3.5 3.5" />
+  </Svg>
+)
+
+/** Drag grip: six dots. */
+export const GripIcon = () => (
+  <Svg>
+    <path d="M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01" strokeWidth="2" />
+  </Svg>
+)
+
+/** Design: a route sized end to end. */
+export const DesignIcon = () => (
+  <Svg>
+    <circle cx="3.5" cy="12.5" r="1.5" />
+    <circle cx="12.5" cy="3.5" r="1.5" />
+    <path d="M5 12.5h3.5V3.5H11" />
+  </Svg>
+)
+
+export const SunIcon = () => (
+  <Svg>
+    <circle cx="8" cy="8" r="3" />
+    <path d="M8 1v1.5M8 13.5V15M1 8h1.5M13.5 8H15M3 3l1 1M12 12l1 1M3 13l1-1M12 4l1-1" />
+  </Svg>
+)
+
+export const MoonIcon = () => (
+  <Svg>
+    <path d="M13.5 9.5A5.5 5.5 0 0 1 6.5 2.5a5.5 5.5 0 1 0 7 7z" />
+  </Svg>
+)
+
+/** Zoom to fit: four corners. */
+export const FitIcon = () => (
+  <Svg>
+    <path d="M2 5.5V2h3.5M10.5 2H14v3.5M14 10.5V14h-3.5M5.5 14H2v-3.5" />
+  </Svg>
+)
+
+/** 3D: isometric box. */
+export const CubeIcon = () => (
+  <Svg>
+    <path d="M8 1.5l5.5 3v7L8 14.5l-5.5-3v-7zM2.5 4.5L8 7.5l5.5-3M8 7.5v7" />
+  </Svg>
+)
+
+/** Elevation: the building seen from one side; the arrow says which. */
+export const SideIcon = ({ side }: { side: 'front' | 'back' | 'left' | 'right' }) => {
+  const rot = { front: 0, right: 90, back: 180, left: 270 }[side]
+  return (
+    <Svg>
+      <g transform={`rotate(${rot} 8 8)`}>
+        <rect x="3.5" y="2" width="9" height="7" />
+        <path d="M8 15v-3.5M6 13.5L8 11.5l2 2" />
+      </g>
+    </Svg>
+  )
+}

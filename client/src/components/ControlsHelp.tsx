@@ -1,0 +1,47 @@
+// Floating, bottom left of the workspace: how to move around and the shortcuts.
+import { FloatingPanel } from './FloatingPanel'
+import { KeyboardIcon } from './Icons'
+
+interface Props {
+  open: boolean
+  onOpen: (open: boolean) => void
+}
+
+const ROWS: [string, string][] = [
+  ['Left drag', '3D: orbit · 2D: pan'],
+  ['Right drag', 'Pan'],
+  ['Wheel', 'Zoom'],
+  ['Click', 'Select · place'],
+  ['D / A', 'Add diffuser / AHU'],
+  ['R', 'Ducting'],
+  ['V', 'Select'],
+  ['Shift+click', 'Add to selection'],
+  ['Ctrl+A', 'Select all placed'],
+  ['Ctrl+C / V', 'Copy / paste'],
+  ['Ctrl+D', 'Duplicate'],
+  ['Esc', 'Back to Select · clear'],
+  ['Del', 'Delete selected'],
+  ['F', 'Zoom to fit'],
+  ['3', '3D view'],
+  ['Ctrl+O', 'Import IFC'],
+]
+
+export function ControlsHelp({ open, onOpen }: Props) {
+  return (
+    <FloatingPanel side="left" icon={<KeyboardIcon />} title="Controls" open={open} onOpen={onOpen}>
+      <table className="help">
+        <tbody>
+          {ROWS.map(([k, v]) => (
+            <tr key={k}>
+              <th>
+                <kbd>{k}</kbd>
+              </th>
+              <td>{v}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="muted small">Diffusers and AHUs are placed in plan views only. Blue: clear. Red: something is in the way.</p>
+    </FloatingPanel>
+  )
+}
