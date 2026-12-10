@@ -17,6 +17,8 @@ export function Splitter({ side, width, onWidth }: Props) {
     e.preventDefault()
     const el = e.currentTarget
     el.setPointerCapture(e.pointerId)
+    // The resize cursor everywhere while dragging, even where the pointer outruns the handle.
+    document.documentElement.classList.add('resizing')
     const x0 = e.clientX
     const w0 = width
     const move = (ev: PointerEvent) => {
@@ -24,6 +26,7 @@ export function Splitter({ side, width, onWidth }: Props) {
       onWidth(Math.round(Math.min(MAX, Math.max(MIN, w0 + dx))))
     }
     const up = () => {
+      document.documentElement.classList.remove('resizing')
       el.removeEventListener('pointermove', move)
       el.removeEventListener('pointerup', up)
       el.removeEventListener('pointercancel', up)

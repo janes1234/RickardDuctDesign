@@ -114,4 +114,4 @@ export const DIFFUSER_DEPTH = 0.3
 export type Selection = { kind: 'ifc'; guid: string; category: string } | { kind: 'equipment'; ids: string[] } | null
 
 /** The open view: 3D, a storey plan (storey guid) or a side. */
-export type ViewId = '3d' | `plan:${string}` | 'front' | 'back' | 'left' | 'right'
+export type ViewId = '3d' | `plan:${string}` | `bottom:${string}` | 'front' | 'back' | 'left' | 'right'

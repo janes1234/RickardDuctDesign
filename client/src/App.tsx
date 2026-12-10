@@ -5,7 +5,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type * as THREE from 'three'
 import { exportModel, growDuct, uploadModel } from './api'
-import { ImportIcon } from './components/Icons'
+import { ImportIcon, InfoIcon, LayersIcon, PanelIcon, StatsIcon, TreeIcon } from './components/Icons'
+import { ModelTree, type TreeGroup } from './components/ModelTree'
 import { ControlsHelp } from './components/ControlsHelp'
 import { LayersPanel } from './components/LayersPanel'
 import { PropertiesPanel } from './components/PropertiesPanel'
@@ -102,9 +103,12 @@ export default function App() {
   // Ducting: the tool is in; routing duct runs lands in the next step.
   const ducting = tool === 'duct'
   const clipboard = useRef<{ items: Equipment[]; pastes: number } | null>(null)
-  const [panels, setPanels] = useState(() => load(PANELS_KEY, { left: 232, right: 288 }))
+  const [panels, setPanels] = useState(() => load(PANELS_KEY, { left: 232, right: 288, leftOpen: true, rightOpen: true, leftTab: 'tree' as 'tree' | 'layers' }))
   const [preview, setPreview] = useState<'clear' | 'clash' | null>(null)
   const [hidden, setHidden] = useState<Set<string>>(new Set(HIDDEN_BY_DEFAULT))
+  /** Elements hidden one by one in the model tree (local ids), mirrored from the viewer. */
+  const [hiddenItems, setHiddenItems] = useState<Set<number>>(new Set())
+  const [tree, setTree] = useState<Map<string, TreeGroup[]>>(new Map())
   const [inputsOpen, setInputsOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
   const [theme, setTheme] = useState(currentTheme)
@@ -181,9 +185,9 @@ export default function App() {
 
   // ── Actions ─────────────────────────────────────────────────────────────────
   const switchView = useCallback(async (v: ViewId) => {
-    // A plan focuses its storey; 3D and the sides then stay on that storey.
-    if (v.startsWith('plan:')) {
-      const guid = v.slice(5)
+    // Top and bottom focus their storey; 3D and the sides then stay on that storey.
+    const guid = v.replace(/^(plan|bottom):/, '')
+    if (guid !== v) {
       await viewer.current?.setFocus(guid)
       setFocus(guid)
     }
@@ -191,11 +195,19 @@ export default function App() {
     setView(v)
   }, [])
 
-  /** Back to the whole building: in 3D if a plan was open (a plan is always one storey). */
+  /** Picking a storey opens it in 3D; the cube buttons then show it from each side. */
+  const openStorey = useCallback(async (guid: string) => {
+    await viewer.current?.setFocus(guid)
+    setFocus(guid)
+    await viewer.current?.switchView('3d')
+    setView('3d')
+  }, [])
+
+  /** Back to the whole building: in 3D if top or bottom was open (those are always one storey). */
   const showAllStoreys = useCallback(async () => {
     await viewer.current?.setFocus(null)
     setFocus(null)
-    const next = view.startsWith('plan:') ? '3d' : view
+    const next = /^(plan|bottom):/.test(view) ? '3d' : view
     await viewer.current?.switchView(next)
     setView(next)
   }, [view])
@@ -208,6 +220,8 @@ export default function App() {
       setSelection(null)
       setTool('select')
       setHidden(new Set(HIDDEN_BY_DEFAULT))
+      setHiddenItems(new Set())
+      setTree(new Map())
       setGrown(new Map())
       setInfo(null)
       setHasModel(false)
@@ -236,6 +250,8 @@ export default function App() {
           setInfo(read.value)
           setStoreys(storeyList(v))
           setStatus(null)
+          // The tree's names come after: the model is already usable meanwhile.
+          void Promise.all(v.storeys.map(async (s) => [s.guid, await v.storeyTree(s.guid)] as const)).then((e) => setTree(new Map(e)))
         }
       } catch (e) {
         setStatus({ text: `Could not load ${file.name}: ${(e as Error).message}`, error: true })
@@ -278,21 +294,21 @@ export default function App() {
     setBusy(false)
   }, [info, equipment])
 
-  /** Picks a tool; picking the current one again goes back to Select. Placing and
-   *  ducting need a plan view: from 3D or a side, go to the plan of the last storey used. */
+  /** Picks a tool; picking the current one again goes back to Select. Drawing works in any
+   *  2D view of a storey: from 3D, or a side with no storey picked, go to the top view. */
   const chooseTool = useCallback(
     (next: Tool) => {
       if (next !== 'select' && !hasModel) return
       if (next === tool || next === 'select') return setTool('select')
       setTool(next)
       setSelection(null)
-      if (!view.startsWith('plan:')) {
-        const last = equipment.at(-1)?.storeyGuid
+      if (view === '3d' || !focus) {
+        const last = focus ?? equipment.at(-1)?.storeyGuid
         const target = storeys.find((s) => s.guid === last) ?? storeys[0]
         if (target) void switchView(`plan:${target.guid}`)
       }
     },
-    [hasModel, tool, view, equipment, storeys, switchView],
+    [hasModel, tool, view, focus, equipment, storeys, switchView],
   )
 
   const toggleLayers = useCallback((keys: string[], visible: boolean) => {
@@ -300,8 +316,9 @@ export default function App() {
     for (const k of keys) {
       if (k === 'design:duct') continue // no duct runs drawn yet: the toggle is ready for them
       if (k.startsWith('design:')) v?.equipment.setKindVisible(k.slice(7) as EquipmentKind, visible)
-      else void v?.setLayerVisible(k, visible)
     }
+    const classes = keys.filter((k) => !k.startsWith('design:'))
+    if (v && classes.length) void v.setLayersVisible(classes, visible).then(() => setHiddenItems(new Set(v.hiddenItems)))
     setHidden((prev) => {
       const next = new Set(prev)
       for (const k of keys) {
@@ -310,6 +327,20 @@ export default function App() {
       }
       return next
     })
+  }, [])
+
+  /** The model tree's eyes. Showing an element of a hidden class turns that layer back on. */
+  const toggleItems = useCallback(async (ids: number[], visible: boolean) => {
+    const v = viewer.current
+    if (!v) return
+    const shown = await v.setItemsVisible(ids, visible)
+    setHiddenItems(new Set(v.hiddenItems))
+    if (shown.length)
+      setHidden((prev) => {
+        const next = new Set(prev)
+        for (const c of shown) next.delete(c)
+        return next
+      })
   }, [])
 
   /** "Increase size": the duct 1 m bigger again, from IfcOpenShell on the server. */
@@ -418,8 +449,8 @@ export default function App() {
 
   // ── Layout ──────────────────────────────────────────────────────────────────
   const storeyName = (guid: string) => storeys.find((s) => s.guid === guid)?.name ?? 'Not in this model'
-  const planStorey = storeys.find((s) => view === `plan:${s.guid}`)
   const focusStorey = storeys.find((s) => s.guid === focus)
+  const planStorey = view === '3d' ? undefined : focusStorey
   const tooHigh =
     placing === 'diffuser' && planStorey && inputs.ceilingHeight + DIFFUSER_DEPTH > planStorey.height
       ? ` The ceiling height (${inputs.ceilingHeight} m) does not fit this storey (${planStorey.height.toFixed(2)} m to the next floor): lower it in User inputs.`
@@ -427,22 +458,97 @@ export default function App() {
   const hint = placing
     ? planStorey
       ? `Placing ${placing === 'diffuser' ? 'diffusers' : 'an AHU'}: click to place.${preview === 'clash' ? ' Something is in the way here.' : ''} Esc to stop.${tooHigh}`
-      : 'Placing works in plan views only. Pick a plan on the right.'
+      : 'Placing works in the 2D views of a storey. Pick a storey and a side on the right.'
     : ducting
       ? 'Duct tool: drawing duct runs comes in the next step. Esc to stop.'
       : null
 
+  // Shows or hides a side panel; hidden, it is a strip of its sections' icons.
+  const sideToggle = (side: 'left' | 'right') => {
+    const key = side === 'left' ? 'leftOpen' : 'rightOpen'
+    const open = panels[key]
+    const label = `${open ? 'Hide' : 'Show'} the ${side} panel`
+    return (
+      <button className="icon side-toggle" title={label} aria-label={label} aria-expanded={open} onClick={() => setPanels((p) => ({ ...p, [key]: !open }))}>
+        <PanelIcon side={side} />
+      </button>
+    )
+  }
+  const rail = (side: 'left' | 'right', items: [string, React.JSX.Element, (() => void)?][]) => (
+    <div className="rail">
+      {sideToggle(side)}
+      {items.map(([title, icon, then]) => (
+        <button
+          key={title}
+          className="icon tool"
+          title={title}
+          aria-label={title}
+          onClick={() => {
+            setPanels((p) => ({ ...p, [side === 'left' ? 'leftOpen' : 'rightOpen']: true }))
+            then?.()
+          }}
+        >
+          {icon}
+        </button>
+      ))}
+    </div>
+  )
+  const RAIL = 37 // a collapsed panel: 36px of icons and its hairline
+
   return (
-    <div className="app" style={{ gridTemplateColumns: `${panels.left}px minmax(0, 1fr) ${panels.right}px` }}>
-      <Toolbar hasModel={hasModel} busy={busy} onImport={importIfc} onExport={exportIfc} theme={theme} onTheme={toggleTheme} />
+    <div
+      className="app"
+      style={{
+        gridTemplateColumns: `${panels.leftOpen ? panels.left : RAIL}px minmax(0, 1fr) ${panels.rightOpen ? panels.right : RAIL}px`,
+      }}
+    >
       <aside className="left">
-        <SystemStats info={info} equipment={equipment} storey={focusStorey?.name ?? null} />
-        <LayersPanel info={info} storey={focusStorey ?? null} hidden={hidden} onToggle={toggleLayers} />
-        <Splitter side="left" width={panels.left} onWidth={(left) => setPanels((p) => ({ ...p, left }))} />
+        {panels.leftOpen ? (
+          <>
+            <div className="side-head">{sideToggle('left')}</div>
+            <SystemStats info={info} equipment={equipment} storey={focusStorey?.name ?? null} />
+            <div className="tabs" role="tablist" aria-label="Model">
+              {(['tree', 'layers'] as const).map((t) => (
+                <button key={t} role="tab" aria-selected={panels.leftTab === t} onClick={() => setPanels((p) => ({ ...p, leftTab: t }))}>
+                  {t === 'tree' ? 'Tree' : 'Layers'}
+                </button>
+              ))}
+            </div>
+            <div className="tab-body" role="tabpanel">
+              {panels.leftTab === 'tree' ? (
+                <ModelTree
+                  storeys={storeys}
+                  tree={tree}
+                  equipment={equipment}
+                  hiddenClasses={hidden}
+                  hiddenItems={hiddenItems}
+                  focus={focus}
+                  selection={selection}
+                  disabled={!hasModel || busy}
+                  onItems={toggleItems}
+                  onSelect={setSelection}
+                  onStorey={openStorey}
+                  onAllStoreys={showAllStoreys}
+                />
+              ) : (
+                <LayersPanel info={info} storey={focusStorey ?? null} hidden={hidden} onToggle={toggleLayers} />
+              )}
+            </div>
+            <Splitter side="left" width={panels.left} onWidth={(left) => setPanels((p) => ({ ...p, left }))} />
+          </>
+        ) : (
+          rail('left', [
+            ['System', <StatsIcon />],
+            ['Tree', <TreeIcon />, () => setPanels((p) => ({ ...p, leftTab: 'tree' }))],
+            ['Layers', <LayersIcon />, () => setPanels((p) => ({ ...p, leftTab: 'layers' }))],
+          ])
+        )}
       </aside>
       <main className="workspace" data-placing={placing ? preview ?? 'none' : undefined}>
         <div ref={workspace} className="viewport" />
+        <Toolbar hasModel={hasModel} busy={busy} onImport={importIfc} onExport={exportIfc} theme={theme} onTheme={toggleTheme} />
         <ToolPalette tool={tool} disabled={!hasModel} onTool={chooseTool} />
+        <ViewButtons view={view} focus={focus} disabled={!hasModel || busy} onView={switchView} onFit={() => void viewer.current?.fit()} />
         {!hasModel && !busy && (
           <div className="empty">
             <p>Import an IFC model to start.</p>
@@ -465,28 +571,26 @@ export default function App() {
         <UserInputs open={inputsOpen} onOpen={setInputsOpen} inputs={inputs} onChange={setInputs} />
       </main>
       <aside className="right">
-        <Splitter side="right" width={panels.right} onWidth={(right) => setPanels((p) => ({ ...p, right }))} />
-        <ViewButtons
-          view={view}
-          storeys={storeys}
-          focus={focus}
-          disabled={!hasModel || busy}
-          onView={switchView}
-          onAllStoreys={showAllStoreys}
-          onFit={() => void viewer.current?.fit()}
-        />
-        <PropertiesPanel
-          selection={selection}
-          modelId={info?.id ?? null}
-          equipment={equipment}
-          terminals={info?.terminals ?? []}
-          grown={grown}
-          growing={growing}
-          onGrow={growSelected}
-          storeyName={storeyName}
-          onEdit={editEquipment}
-          onDelete={deleteEquipment}
-        />
+        {panels.rightOpen ? (
+          <>
+            <Splitter side="right" width={panels.right} onWidth={(right) => setPanels((p) => ({ ...p, right }))} />
+            <div className="side-head">{sideToggle('right')}</div>
+            <PropertiesPanel
+              selection={selection}
+              modelId={info?.id ?? null}
+              equipment={equipment}
+              terminals={info?.terminals ?? []}
+              grown={grown}
+              growing={growing}
+              onGrow={growSelected}
+              storeyName={storeyName}
+              onEdit={editEquipment}
+              onDelete={deleteEquipment}
+            />
+          </>
+        ) : (
+          rail('right', [['Properties', <InfoIcon />]])
+        )}
       </aside>
     </div>
   )

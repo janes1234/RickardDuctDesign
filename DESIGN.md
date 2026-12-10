@@ -12,12 +12,14 @@ colors:
   primary-tint: "#DFE8F5"
   on-primary: "#FFFFFF"
   paper: "#F4F2EC"
+  canvas: "#CDD0D3"
   surface: "#FBFAF7"
   sunk: "#ECE9E1"
   hairline: "#D9D5CA"
   rule: "#ABA698"
   ink: "#1E2226"
   ink-muted: "#5F6468"
+  icon: "#5F6468"
   redline: "#B4231C"
   redline-tint: "#F8E1DE"
   stamp: "#2E6B3B"
@@ -90,6 +92,7 @@ rounded:
   none: 0px
   sm: 2px
   md: 4px
+  lg: 10px
   full: 9999px
 spacing:
   base: 4px
@@ -331,13 +334,16 @@ Two families: **paper and graphite** for everything, and **one accent** for the 
 - **Paper (#F4F2EC)** is the background: a warm off-white like drafting film, never pure
   white. White floor plans and printed drawings sit on it without glare, and pure white is
   reserved for nothing.
+- **Canvas (#CDD0D3)** is behind the model in the light theme: a cool mid-grey, so white
+  walls and slabs read against it. In the dark theme the canvas is dark paper.
 - **Surface (#FBFAF7)** lifts panels, the table and dialogs one step above paper. Depth comes
   from this tonal step and a hairline, not from shadow.
 - **Sunk (#ECE9E1)** marks calculated, read-only cells: the engineer can see at a glance which
   numbers they own and which the engine owns.
 - **Ink (#1E2226)** is graphite with a faint cool cast, like a 2H lead: the colour of text and
   of ducts on the canvas. **Ink-muted (#5F6468)** is for units, labels, and the floor-plan
-  linework, which must recede behind the ducts.
+  linework, which must recede behind the ducts. It is also the **icon** tone in light: a
+  symbol in full ink on near-white shouts louder than the text beside it. In dark, icons stay ink.
 - **Hairline (#D9D5CA)** and **rule (#ABA698)** are the drafting rules: hairline between rows,
   rule under headers and around the canvas.
 
@@ -413,9 +419,12 @@ Radius is hierarchical and small, because drafting is square:
 - `none` (0) for the canvas, table cells and anything that is part of the drawing.
 - `sm` (2px) for controls: buttons, inputs, tool buttons, tooltips.
 - `md` (4px) for containers: panels, dialogs, banners.
+- `lg` (10px) only for what floats over the canvas: the file bar, tool strip, view cube bar,
+  status message and the Controls / User inputs panels. Their buttons take 6px to follow it.
 - `full` only for count chips (×2) and the snap marker's point.
 
-Never mix a rounded container with square children of the same size, and never go above 4px.
+Never mix a rounded container with square children of the same size. Only floating things go
+above 4px.
 
 ## Components
 

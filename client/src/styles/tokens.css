@@ -23,6 +23,8 @@
   /* Radius: hierarchical, never above 4px */
   --r-sm: 2px;
   --r-md: 4px;
+  /* Floating things only: bars, pills and panels over the canvas. */
+  --r-lg: 10px;
 
   /* Motion: only opacity/transform; nothing on results, pan, zoom or drawing */
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
@@ -43,12 +45,15 @@
 :root[data-theme='light'] {
   color-scheme: light;
   --paper: #f4f2ec;
+  --canvas: #cdd0d3;
   --surface: #fbfaf7;
   --sunk: #ece9e1;
   --hairline: #d9d5ca;
   --rule: #aba698;
   --ink: #1e2226;
   --ink-muted: #5f6468;
+  /* Icons: a step softer than text in light, so symbols do not shout on near-white. */
+  --icon: #5f6468;
   --accent: #1a5bb0;
   --accent-hover: #164e98;
   --accent-tint: #dfe8f5;
@@ -69,12 +74,14 @@
   :root:not([data-theme='light']) {
     color-scheme: dark;
     --paper: #1c1f22;
+    --canvas: #1c1f22;
     --surface: #24282c;
     --sunk: #181a1d;
     --hairline: #353a40;
     --rule: #4a5057;
     --ink: #e8e5dd;
     --ink-muted: #9ea2a5;
+    --icon: #e8e5dd;
     --accent: #64a2f2;
     --accent-hover: #86b7f5;
     --accent-tint: #1c2c42;
@@ -93,12 +100,14 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
   --paper: #1c1f22;
+  --canvas: #1c1f22;
   --surface: #24282c;
   --sunk: #181a1d;
   --hairline: #353a40;
   --rule: #4a5057;
   --ink: #e8e5dd;
   --ink-muted: #9ea2a5;
+  --icon: #e8e5dd;
   --accent: #64a2f2;
   --accent-hover: #86b7f5;
   --accent-tint: #1c2c42;

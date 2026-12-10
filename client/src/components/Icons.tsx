@@ -133,15 +133,76 @@ export const CubeIcon = () => (
   </Svg>
 )
 
-/** Elevation: the building seen from one side; the arrow says which. */
-export const SideIcon = ({ side }: { side: 'front' | 'back' | 'left' | 'right' }) => {
-  const rot = { front: 0, right: 90, back: 180, left: 270 }[side]
-  return (
-    <Svg>
-      <g transform={`rotate(${rot} 8 8)`}>
-        <rect x="3.5" y="2" width="9" height="7" />
-        <path d="M8 15v-3.5M6 13.5L8 11.5l2 2" />
-      </g>
-    </Svg>
-  )
+export type Face = 'top' | 'bottom' | 'front' | 'back' | 'left' | 'right'
+
+// Front square (2,5.5)-(10.5,14); the back square sits 3.5 up and right of it.
+const FACES: Record<Face, string> = {
+  top: 'M2 5.5L5.5 2H14l-3.5 3.5z',
+  bottom: 'M2 14l3.5-3.5H14L10.5 14z',
+  front: 'M2 5.5h8.5V14H2z',
+  back: 'M5.5 2H14v8.5H5.5z',
+  left: 'M2 5.5L5.5 2v8.5L2 14z',
+  right: 'M10.5 5.5L14 2v8.5L10.5 14z',
 }
+const HIDDEN: Face[] = ['bottom', 'back', 'left']
+
+/** A side view: a see-through cube with the face you look at filled; hidden edges dotted. */
+export const ViewCubeIcon = ({ face }: { face: Face }) => (
+  <Svg>
+    <path d={FACES[face]} fill="currentColor" fillOpacity={HIDDEN.includes(face) ? 0.3 : 0.7} stroke="none" />
+    <path d="M5.5 10.5V2M5.5 10.5H14M5.5 10.5L2 14" strokeWidth="1" strokeDasharray="0.1 2" />
+    <path d="M2 5.5h8.5V14H2zM2 5.5L5.5 2H14l-3.5 3.5M14 2v8.5L10.5 14" />
+  </Svg>
+)
+
+/** Show or hide a side panel: a window with that side's column marked. */
+export const PanelIcon = ({ side }: { side: 'left' | 'right' }) => (
+  <Svg>
+    <rect x="2" y="3" width="12" height="10" rx="1" />
+    <path d={side === 'left' ? 'M6 3v10' : 'M10 3v10'} />
+  </Svg>
+)
+
+/** System stats: bars. */
+export const StatsIcon = () => (
+  <Svg>
+    <path d="M3 13.5V9M8 13.5V3M13 13.5V6.5" />
+  </Svg>
+)
+
+/** Layers: three stacked sheets. */
+export const LayersIcon = () => (
+  <Svg>
+    <path d="M8 2.5l6 3-6 3-6-3zM2 8.5l6 3 6-3M2 11l6 3 6-3" />
+  </Svg>
+)
+
+/** Properties: an info mark. */
+export const InfoIcon = () => (
+  <Svg>
+    <circle cx="8" cy="8" r="6" />
+    <path d="M8 7.5v3.5M8 5h.01" />
+  </Svg>
+)
+
+/** Visibility: open eye (shown), struck through (hidden), half-lidded (some hidden). */
+export const EyeIcon = ({ state }: { state: 'on' | 'off' | 'some' }) => (
+  <Svg>
+    {state === 'some' ? (
+      <path d="M1.5 8.5c2 2.7 4.2 4 6.5 4s4.5-1.3 6.5-4M1.5 8.5h13M8 8.5v2" />
+    ) : (
+      <>
+        <path d="M1.5 8C3.5 5 5.7 3.5 8 3.5S12.5 5 14.5 8c-2 3-4.2 4.5-6.5 4.5S3.5 11 1.5 8z" />
+        <circle cx="8" cy="8" r="2" />
+        {state === 'off' && <path d="M2.5 13.5l11-11" />}
+      </>
+    )}
+  </Svg>
+)
+
+/** Model tree: a parent with indented children. */
+export const TreeIcon = () => (
+  <Svg>
+    <path d="M3 2.5v9h3.5M3 6.5h3.5M9 6.5h4.5M9 11.5h4.5M9 2.5h4.5M3 2.5h3.5" />
+  </Svg>
+)

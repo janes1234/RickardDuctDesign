@@ -1,5 +1,6 @@
-// Left, bottom: show or hide each IFC class of the model, and our own layers.
+// Left panel, Layers tab: show or hide each IFC class of the model, and our own layers.
 import type { ModelInfo } from '../types'
+import { classLabel as label } from './ModelTree'
 
 /** Our layers, drawn by the app rather than the IFC. */
 const DESIGN_LAYERS = { diffuser: 'Diffusers', ahu: 'AHUs', duct: 'Ducts' } as const
@@ -11,12 +12,6 @@ interface Props {
   /** Hidden layer keys: IFC class names, or "design:diffuser" / "design:ahu" / "design:duct". */
   hidden: Set<string>
   onToggle: (keys: string[], visible: boolean) => void
-}
-
-/** "IfcBuildingElementProxy" → "Building element proxy". */
-const label = (ifcClass: string) => {
-  const words = ifcClass.replace(/^Ifc/, '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()
-  return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
 export function LayersPanel({ info, storey, hidden, onToggle }: Props) {
@@ -39,7 +34,6 @@ export function LayersPanel({ info, storey, hidden, onToggle }: Props) {
 
   return (
     <section className="panel layers" aria-label="Layers">
-      <h2>Layers</h2>
       <ul>
         {Object.entries(DESIGN_LAYERS).map(([kind, name]) => row(`design:${kind}`, name, 'Placed by you'))}
       </ul>

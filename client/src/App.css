@@ -1,31 +1,47 @@
-/* Layout (the sketch): toolbar over the left column and workspace; the right column
-   (views, properties) runs full height. Fixed side widths: the workspace never reflows. */
+/* Layout: side panels either side of the workspace, full height. The file bar, tool strip
+   and view cube float over the workspace, so they stay in reach with the panels hidden. */
 .app {
   display: grid;
   grid-template-columns: 232px minmax(0, 1fr) 288px;
-  grid-template-rows: var(--toolbar) minmax(0, 1fr);
-  grid-template-areas:
-    'toolbar toolbar right'
-    'left work right';
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: 'left work right';
   height: 100%;
   background: var(--paper);
 }
 
-/* ── Toolbar ─────────────────────────────────────────────────────────────── */
-.toolbar {
-  grid-area: toolbar;
+/* ── Floating bars: file (top-left), tools (left), views (top-right) ─────── */
+.toolbar,
+.palette,
+.viewbar {
+  position: absolute;
+  z-index: 4;
   display: flex;
   align-items: center;
-  gap: var(--s4);
-  padding: 0 var(--s2) 0 var(--s3);
+  gap: 2px;
+  padding: 3px;
   background: var(--surface);
-  border-bottom: 1px solid var(--hairline);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-float);
+}
+
+/* Buttons in a floating bar follow its corner: its radius less the 3px padding and border. */
+.toolbar button,
+.palette button,
+.viewbar button {
+  border-radius: calc(var(--r-lg) - 4px);
+}
+
+.toolbar {
+  top: var(--s3);
+  left: var(--s3);
+  gap: var(--s2);
+  padding-left: var(--s3);
 }
 
 .toolbar-title {
   font-weight: 600;
   font-size: 14px;
-  margin-right: var(--s2);
 }
 
 .toolbar-group {
@@ -33,10 +49,88 @@
   gap: var(--s1);
 }
 
-.toolbar-end {
-  margin-left: auto;
+.palette {
+  top: calc(var(--s3) + 52px);
+  left: var(--s3);
+  flex-direction: column;
+}
+
+.viewbar {
+  top: var(--s3);
+  right: var(--s3);
+}
+
+.palette hr,
+.viewbar hr {
+  margin: 2px;
+  border: 0;
+  align-self: stretch;
+  background: var(--hairline);
+  width: 1px;
+}
+
+.palette hr {
+  width: auto;
+  height: 1px;
+}
+
+.palette button.tool,
+.viewbar button.tool,
+.rail button.tool {
+  border-color: transparent;
+  background: transparent;
+}
+
+.palette button.tool[aria-pressed='true'],
+.viewbar button.tool[aria-pressed='true'] {
+  background: var(--accent-tint);
+  border-color: transparent;
+}
+
+.palette button.tool.primary {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .palette button.tool:hover:not(:disabled):not([aria-pressed='true']):not(.primary),
+  .viewbar button.tool:hover:not(:disabled):not([aria-pressed='true']),
+  .rail button.tool:hover {
+    background: var(--sunk);
+  }
+}
+
+/* ── Side panel show/hide ────────────────────────────────────────────────── */
+.side-head {
   display: flex;
-  gap: var(--s2);
+  padding: var(--s1) var(--s1) 0;
+}
+
+.right .side-head {
+  justify-content: flex-start;
+}
+
+.left .side-head {
+  justify-content: flex-end;
+}
+
+.side-toggle {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-muted);
+}
+
+/* Hidden panel: a strip of its sections' icons; any of them shows the panel again. */
+.rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: var(--s1) 0;
+}
+
+.rail .side-toggle {
+  margin-bottom: var(--s2);
 }
 
 button[aria-pressed='true'] {
@@ -187,8 +281,7 @@ button.danger {
   white-space: nowrap;
 }
 
-.layers-head,
-.views-head {
+.layers-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -196,40 +289,6 @@ button.danger {
 
 .layers-head h3 {
   margin-top: var(--s3);
-}
-
-/* Views */
-.views {
-  flex: none;
-}
-
-.views-head h2 {
-  margin-bottom: var(--s2);
-}
-
-.view-row {
-  display: grid;
-  /* 3D takes the slack; the four sides are square icon buttons. */
-  grid-template-columns: 1fr repeat(4, 28px);
-  gap: var(--s1);
-  margin-bottom: var(--s2);
-}
-
-.view-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s1);
-  max-height: 168px;
-  overflow-y: auto;
-}
-
-.view-list button {
-  display: block;
-  text-align: left;
-  font-weight: 400;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* Properties */
@@ -337,6 +396,7 @@ input.num {
 /* ── Workspace ───────────────────────────────────────────────────────────── */
 .workspace {
   grid-area: work;
+  background: var(--canvas);
   position: relative;
   min-width: 0;
   min-height: 0;
@@ -385,7 +445,7 @@ input.num {
   padding: var(--s1) var(--s3);
   background: var(--ink);
   color: var(--paper);
-  border-radius: var(--r-sm);
+  border-radius: var(--r-lg);
   box-shadow: var(--shadow-float);
 }
 
@@ -439,7 +499,7 @@ input.num {
 .floating[data-open='true'] {
   grid-template-rows: 1fr auto;
   width: 264px;
-  border-radius: var(--r-md);
+  border-radius: var(--r-lg);
   transition-duration: var(--t-flip);
 }
 
@@ -576,24 +636,30 @@ kbd {
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 6px;
+  width: 10px;
   z-index: 5;
   cursor: col-resize;
   touch-action: none;
 }
 
 .splitter-left {
-  right: -3px;
+  right: -5px;
 }
 
 .splitter-right {
-  left: -3px;
+  left: -5px;
+}
+
+html.resizing,
+html.resizing * {
+  cursor: col-resize !important;
+  user-select: none;
 }
 
 .splitter::after {
   content: '';
   position: absolute;
-  inset: 0 2px;
+  inset: 0 4px;
   background: var(--accent);
   opacity: 0;
   transition: opacity var(--t-hover) ease;
@@ -610,63 +676,9 @@ kbd {
   }
 }
 
-/* ── Tool palette: floats top centre over the workspace; the grip moves it. */
-.palette {
-  position: absolute;
-  top: var(--s3);
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 4;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px;
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-  border-radius: 8px;
-  box-shadow: var(--shadow-float);
-}
-
-.palette[data-dragging] {
-  box-shadow:
-    var(--shadow-float),
-    0 8px 24px rgb(0 0 0 / 0.18);
-}
-
-.palette-grip {
-  display: grid;
-  place-items: center;
-  width: 16px;
-  height: 32px;
-  color: var(--ink-muted);
-  cursor: grab;
-  touch-action: none;
-}
-
-.palette[data-dragging] .palette-grip {
-  cursor: grabbing;
-}
-
-.palette button.tool {
-  border-color: transparent;
-  background: transparent;
-  border-radius: 6px;
-}
-
-.palette button.tool[aria-pressed='true'] {
-  background: var(--accent-tint);
-  border-color: transparent;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .palette button.tool:hover:not(:disabled):not([aria-pressed='true']) {
-    background: var(--sunk);
-  }
-}
-
-/* The status message sits under the palette when the palette is at its default spot. */
+/* The status message sits under the file bar and view cube. */
 .workspace .status {
-  top: calc(var(--s3) + 48px);
+  top: calc(var(--s3) + 52px);
 }
 
 /* The chevron points up (where the panel opens) when closed, down when open. */
@@ -681,16 +693,127 @@ kbd {
   transform: rotate(180deg);
 }
 
-/* Plans list: the focused storey while in 3D or a side view (a marker, not pressed). */
-.view-list button.focused {
-  border-color: var(--accent);
-  box-shadow: inset 2px 0 0 var(--accent);
+/* ── Left panel tabs: Tree | Layers ─────────────────────────────────────── */
+.tabs {
+  display: flex;
+  gap: var(--s1);
+  padding: 0 var(--s3);
+  border-bottom: 1px solid var(--hairline);
 }
 
-.view-list button.view-all {
+.tabs button {
+  height: var(--row);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
   color: var(--ink-muted);
 }
 
-.view-list button.view-all[aria-pressed='true'] {
+.tabs button[aria-selected='true'] {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+}
+
+.tab-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* ── Model tree ──────────────────────────────────────────────────────────── */
+.tree,
+.tree ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.tree {
+  padding: var(--s1) var(--s1) var(--s3);
+}
+
+.tree-row {
+  display: flex;
+  align-items: center;
+  height: 24px;
+  border-radius: var(--r-sm);
+}
+
+.tree-row[aria-selected='true'] {
+  background: var(--accent-tint);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.tree-row .num {
+  margin: 0 var(--s1);
+  font-size: 12px;
+}
+
+.chevron-btn {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  background: none;
+}
+
+.tree-chevron {
+  display: grid;
+  place-items: center;
+  color: var(--ink-muted);
+  transform: rotate(90deg);
+  transition: transform var(--t-flip) var(--ease-out);
+}
+
+.tree-chevron[data-open='true'] {
+  transform: rotate(180deg);
+}
+
+.tree-label {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 var(--s1);
+  border: 0;
+  background: none;
+  font-weight: 400;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-label:disabled {
   color: inherit;
+}
+
+.eye {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  background: none;
+  color: var(--ink-muted);
+}
+
+.eye[data-state='off'] {
+  color: var(--rule);
+}
+
+/* Eyes on shown rows stay quiet until the row is hovered; hidden or partly hidden always show. */
+@media (hover: hover) and (pointer: fine) {
+  .tree-row .eye[data-state='on'] {
+    opacity: 0;
+  }
+
+  .tree-row:hover .eye,
+  .tree-row .eye:focus-visible {
+    opacity: 1;
+  }
+
+  .tree-row:hover:not([aria-selected='true']) {
+    background: var(--sunk);
+  }
 }

@@ -1,7 +1,7 @@
-// Top bar: import/export the model, Design (not wired yet) and the theme.
-// The drawing tools live in the floating ToolPalette over the workspace.
+// Small file bar floating top-left over the workspace: import/export the model and the theme.
+// The drawing tools and Design live in the ToolPalette strip below it.
 import { useRef } from 'react'
-import { DesignIcon, ExportIcon, ImportIcon, MoonIcon, SunIcon } from './Icons'
+import { ExportIcon, ImportIcon, MoonIcon, SunIcon } from './Icons'
 
 interface Props {
   hasModel: boolean
@@ -36,11 +36,7 @@ export function Toolbar({ hasModel, busy, onImport, onExport, theme, onTheme }: 
           }}
         />
       </div>
-      <div className="toolbar-end">
-        {/* Not wired yet: routes and sizes the ducts in a later step. */}
-        <button className="primary" disabled={!hasModel} title="Design the ducts (coming next)" onClick={() => {}}>
-          <DesignIcon /> Design
-        </button>
+      <div className="toolbar-group">
         <button
           className="icon"
           title={`${theme === 'dark' ? 'Light' : 'Dark'} theme`}

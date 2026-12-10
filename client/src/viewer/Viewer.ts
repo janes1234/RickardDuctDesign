@@ -8,6 +8,7 @@ import workerUrl from '@thatopen/fragments/worker?url'
 import * as THREE from 'three'
 import type { Equipment, EquipmentKind, ModelInfo, Selection, ViewId } from '../types'
 import { EquipmentLayer, isClear } from './equipment'
+import { showItems } from './visibility'
 import { followTheme, token } from './theme'
 
 type World = OBC.SimpleWorld<OBC.SimpleScene, OBC.OrthoPerspectiveCamera, OBC.SimpleRenderer>
@@ -88,6 +89,8 @@ export class Viewer {
   /** Each IFC class's elements (upper case → local ids), read once per model. */
   private classIds = new Map<string, number[]>()
   private classNames = new Map<string, string>()
+  /** Elements the model tree has turned off, one by one (local ids). */
+  hiddenItems = new Set<number>()
   /** Each element's vertical extent (viewer y), to find what runs through a storey. */
   private heights = new Map<number, [number, number]>()
   /** Ducts made bigger with "Increase size" (a proof of concept, never saved): drawn from
@@ -132,7 +135,7 @@ export class Viewer {
     grid.visible = false
     this.grid = grid
     this.stopTheme = followTheme(() => {
-      world.scene.three.background = token('--paper')
+      world.scene.three.background = token('--canvas')
       grid.config.color = token('--hairline')
       this.equipment.restyle()
       this.grownMaterial.color.copy(token('--rule'))
@@ -172,6 +175,7 @@ export class Viewer {
     this.focus = null
     this.hiddenClasses = new Set(HIDDEN_BY_DEFAULT.map((c) => c.toUpperCase()))
     this.classIds.clear()
+    this.hiddenItems.clear()
     this.heights.clear()
     this.clearGrown()
     this.equipment.setStorey(null)
@@ -302,7 +306,7 @@ export class Viewer {
    * straight above everything it shows, nothing cut.
    */
   private makePlanViews() {
-    for (const id of [...this.views.list.keys()]) if (id.startsWith('plan:')) this.views.list.delete(id)
+    for (const id of [...this.views.list.keys()]) if (id.startsWith('plan:') || id.startsWith('bottom:')) this.views.list.delete(id)
     const c = this.model?.box.getCenter(new THREE.Vector3()) ?? new THREE.Vector3()
     for (const s of this.storeys) {
       const own = new Set(s.items)
@@ -325,6 +329,12 @@ export class Viewer {
         world: this.world,
       })
       view.range = hi - lo + 2
+      // And the same from straight below.
+      const under = this.views.create(new THREE.Vector3(0, 1, 0), new THREE.Vector3(c.x, lo - 1, c.z), {
+        id: `bottom:${s.guid}`,
+        world: this.world,
+      })
+      under.range = hi - lo + 2
     }
   }
 
@@ -367,7 +377,8 @@ export class Viewer {
   }
 
   storeyOf(view: ViewId) {
-    return view.startsWith('plan:') ? this.storeys.find((s) => `plan:${s.guid}` === view) : undefined
+    const guid = view.replace(/^(plan|bottom):/, '')
+    return guid === view ? undefined : this.storeys.find((s) => s.guid === guid)
   }
 
   /** Zooms to everything in the current view. */
@@ -376,11 +387,52 @@ export class Viewer {
   }
 
   // ── Layers and storey focus ────────────────────────────────────────────────────
-  /** Shows or hides every element of an IFC class (e.g. "IfcWall"). */
-  async setLayerVisible(ifcClass: string, visible: boolean) {
-    if (visible) this.hiddenClasses.delete(ifcClass.toUpperCase())
-    else this.hiddenClasses.add(ifcClass.toUpperCase())
+  /** Shows or hides every element of some IFC classes (e.g. "IfcWall"), in one pass. */
+  async setLayersVisible(ifcClasses: string[], visible: boolean) {
+    for (const c of ifcClasses) {
+      const upper = c.toUpperCase()
+      if (visible) this.hiddenClasses.delete(upper)
+      else this.hiddenClasses.add(upper)
+      // The last switch wins: the layer overrides what the tree hid of this class.
+      for (const id of this.classIds.get(upper) ?? []) this.hiddenItems.delete(id)
+    }
     await this.applyVisibility()
+  }
+
+  /**
+   * Shows or hides single elements (the model tree). Showing one of a hidden class turns the
+   * class back on with only the rest of it hidden. Returns those classes ("IfcWall"), so the
+   * Layers panel can follow.
+   */
+  async setItemsVisible(ids: number[], visible: boolean) {
+    const reopened = visible ? showItems(ids, this.hiddenClasses, this.hiddenItems, this.classIds) : []
+    if (!visible) for (const id of ids) this.hiddenItems.add(id)
+    await this.applyVisibility()
+    return reopened.map((upper) => this.classNames.get(upper) ?? upper)
+  }
+
+  /** A storey's own elements for the model tree, by IFC class ("IfcWall"), named. */
+  async storeyTree(guid: string) {
+    const model = this.model
+    const storey = this.storeys.find((s) => s.guid === guid)
+    if (!model || !storey) return []
+    const classOf = new Map<number, string>()
+    for (const [upper, ids] of this.classIds) for (const id of ids) classOf.set(id, this.classNames.get(upper) ?? upper)
+    const ids = storey.items.filter((id) => classOf.has(id))
+    const [guids, data] = await Promise.all([
+      model.getGuidsByLocalIds(ids),
+      model.getItemsData(ids, { attributesDefault: false, attributes: ['Name'] }),
+    ])
+    const groups = new Map<string, { localId: number; guid: string; name: string }[]>()
+    ids.forEach((localId, i) => {
+      const guid = guids[i]
+      if (!guid) return
+      const ifcClass = classOf.get(localId)!
+      const name = String((data[i]?.Name as { value?: unknown } | undefined)?.value ?? '') || ifcClass.replace(/^Ifc/, '')
+      if (!groups.has(ifcClass)) groups.set(ifcClass, [])
+      groups.get(ifcClass)!.push({ localId, guid, name })
+    })
+    return [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([ifcClass, items]) => ({ ifcClass, items }))
   }
 
   /** Limits every view (3D, sides, plans) to one storey; null shows the whole building. */
@@ -392,12 +444,20 @@ export class Viewer {
     await this.applyVisibility()
   }
 
-  /** Visible: in the focused storey (if any) and not in a hidden class. */
-  private async applyVisibility() {
+  /** Visible: in the focused storey (if any) and not in a hidden class. Runs one at a time:
+   *  overlapping passes could finish out of order and leave an older state on screen. */
+  private applyVisibility() {
+    this.visibility = this.visibility.catch(() => {}).then(() => this.applyVisibilityNow())
+    return this.visibility
+  }
+  private visibility = Promise.resolve()
+
+  private async applyVisibilityNow() {
     const model = this.model
     if (!model) return
     const hidden = new Set<number>()
     for (const c of this.hiddenClasses) for (const id of this.classIds.get(c) ?? []) hidden.add(id)
+    for (const id of this.hiddenItems) hidden.add(id)
     // A grown duct: its stand-in shows where the model's would, and the model's never does.
     for (const { mesh, localId } of this.grown.values()) {
       mesh.visible = !hidden.has(localId) && (!this.focus || this.focus.shown.includes(localId))
@@ -458,7 +518,7 @@ export class Viewer {
   }
 
   // ── Placing ──────────────────────────────────────────────────────────────────
-  /** Starts (or, with null, stops) placing equipment: only in plan views. */
+  /** Starts (or, with null, stops) placing equipment: in any 2D view of the focused storey. */
   setPlacing(spec: PlaceSpec | null) {
     this.placing = spec
     if (!spec) {
@@ -467,14 +527,22 @@ export class Viewer {
     }
   }
 
-  /** Where a box would go under the cursor in the open plan, and whether it is clear. */
+  /** Where a box would go under the cursor in the open 2D view, and whether it is clear.
+   *  Its height is always the spec's; from a side the cursor sets only the run along the view. */
   private async previewAt(ev: PointerEvent) {
-    const storey = this.storeyOf(this.view)
+    const storey = this.view === '3d' ? undefined : (this.storeyOf(this.view) ?? this.focus)
     if (!this.placing || !storey) return null
     const ray = this.rayAt(ev)
     const y = storey.level + this.placing.aboveFloor
-    const at = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -y), new THREE.Vector3())
+    const look = this.world.camera.three.getWorldDirection(new THREE.Vector3())
+    // shortcut: from a side the depth is the model's middle, until ducts take depth from a pick.
+    const plane =
+      Math.abs(look.y) > 0.9
+        ? new THREE.Plane(new THREE.Vector3(0, 1, 0), -y)
+        : new THREE.Plane().setFromNormalAndCoplanarPoint(look, this.model?.box.getCenter(new THREE.Vector3()) ?? new THREE.Vector3())
+    const at = ray.ray.intersectPlane(plane, new THREE.Vector3())
     if (!at) return null
+    at.y = y
     const obstacles = [...(await this.getObstacles()), ...this.equipment.boxes()]
     return { at, storey, clear: isClear(at, this.placing.size, obstacles) }
   }

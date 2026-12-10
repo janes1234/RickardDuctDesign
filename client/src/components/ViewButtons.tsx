@@ -1,87 +1,57 @@
-// Right, top: 3D, a plan per storey, the four sides, and Fit. Opening a plan focuses
-// its storey: 3D and the sides then show that storey only, until "All storeys".
-// 3D, sides and Fit are icons; storeys keep their names (there is no symbol for "Level 3").
-import type { ReactNode } from 'react'
+// The view cube buttons float top-right over the workspace (3D, the six sides, Fit), so they
+// stay in reach with the panels collapsed. Top and bottom need a storey (pick one in the
+// model tree); the four sides work on the whole building too.
 import type { ViewId } from '../types'
-import { CubeIcon, FitIcon, SideIcon } from './Icons'
+import { CubeIcon, FitIcon, ViewCubeIcon, type Face } from './Icons'
 
-interface Props {
-  view: ViewId
-  storeys: { guid: string; name: string }[]
-  /** The storey every view is limited to; null: the whole building. */
-  focus: string | null
-  disabled: boolean
-  onView: (view: ViewId) => void
-  onAllStoreys: () => void
-  onFit: () => void
-}
-
-const SIDES = [
+const SIDES: [Face, string][] = [
+  ['top', 'Top'],
+  ['bottom', 'Bottom'],
   ['front', 'Front'],
   ['back', 'Back'],
   ['left', 'Left'],
   ['right', 'Right'],
-] as const
+]
 
-export function ViewButtons({ view, storeys, focus, disabled, onView, onAllStoreys, onFit }: Props) {
-  const button = (id: ViewId, label: ReactNode, title: string, className?: string) => (
-    <button
-      key={id}
-      className={className}
-      aria-pressed={view === id}
-      aria-label={title}
-      disabled={disabled}
-      title={title}
-      onClick={() => onView(id)}
-    >
-      {label}
-    </button>
-  )
+interface ViewProps {
+  view: ViewId
+  /** The storey every view is limited to; null: the whole building. */
+  focus: string | null
+  disabled: boolean
+  onView: (view: ViewId) => void
+  onFit: () => void
+}
+
+export function ViewButtons({ view, focus, disabled, onView, onFit }: ViewProps) {
+  const idOf = (face: Face): ViewId | null =>
+    face === 'top' || face === 'bottom' ? (focus ? `${face === 'top' ? 'plan' : 'bottom'}:${focus}` : null) : face
   return (
-    <section className="panel views" aria-label="Views">
-      <div className="views-head">
-        <h2>View</h2>
-        <button className="icon" disabled={disabled} onClick={onFit} title="Zoom to fit (F)" aria-label="Zoom to fit">
-          <FitIcon />
-        </button>
-      </div>
-      <div className="view-row">
-        {button(
-          '3d',
-          <>
-            <CubeIcon /> 3D
-          </>,
-          '3D: look only (3)',
-        )}
-        {SIDES.map(([id, label]) => button(id, <SideIcon side={id} />, `${label} elevation`, 'icon'))}
-      </div>
-      <h3>Plans</h3>
-      <div className="view-list">
-        {storeys.length ? (
-          <>
-            <button
-              className="view-all"
-              aria-pressed={focus === null}
-              disabled={disabled}
-              title="Show every storey in 3D and the sides"
-              onClick={onAllStoreys}
-            >
-              All storeys
-            </button>
-            {[...storeys].reverse().map((s) =>
-              button(
-                `plan:${s.guid}`,
-                s.name,
-                `Plan of ${s.name}; 3D and the sides then show only this storey`,
-                // Focused but looking at it in 3D or a side: marked, not pressed.
-                focus === s.guid && view !== `plan:${s.guid}` ? 'focused' : undefined,
-              ),
-            )}
-          </>
-        ) : (
-          <span className="muted">No storeys</span>
-        )}
-      </div>
-    </section>
+    <div className="viewbar" role="toolbar" aria-label="Views">
+      <button className="icon tool" aria-pressed={view === '3d'} aria-label="3D" disabled={disabled} title="3D: look only (3)" onClick={() => onView('3d')}>
+        <CubeIcon />
+      </button>
+      <hr />
+      {SIDES.map(([face, label]) => {
+        const id = idOf(face)
+        const title = id ? `${label} view` : `${label} view: pick a storey first`
+        return (
+          <button
+            key={face}
+            className="icon tool"
+            aria-pressed={view === id}
+            aria-label={title}
+            title={title}
+            disabled={disabled || !id}
+            onClick={() => id && onView(id)}
+          >
+            <ViewCubeIcon face={face} />
+          </button>
+        )
+      })}
+      <hr />
+      <button className="icon tool" disabled={disabled} onClick={onFit} title="Zoom to fit (F)" aria-label="Zoom to fit">
+        <FitIcon />
+      </button>
+    </div>
   )
 }

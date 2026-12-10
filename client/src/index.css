@@ -38,6 +38,11 @@ input {
 }
 
 /* Buttons: secondary by default; .primary for the one action that moves work forward. */
+/* Icons in plain buttons take the softer icon tone; the active tool and primary keep theirs. */
+button:not(.primary):not([aria-pressed='true']) svg {
+  color: var(--icon);
+}
+
 button {
   height: 28px;
   padding: 0 var(--s3);
