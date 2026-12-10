@@ -209,32 +209,39 @@ export default function App() {
       setTool('select')
       setHidden(new Set(HIDDEN_BY_DEFAULT))
       setGrown(new Map())
+      setInfo(null)
+      setHasModel(false)
       setStoreys([])
       setFocus(null)
       setView('3d')
       setStatus({ text: `Loading ${file.name} (${(file.size / 1e6).toFixed(1)} MB)…` })
-      const bytes = new Uint8Array(await file.arrayBuffer())
-      // Both at once: the browser draws the model while IfcOpenShell reads it.
-      const [shown, read] = await Promise.allSettled([v.load(file.name, bytes), uploadModel(file)])
-      if (shown.status === 'rejected') {
-        setHasModel(false)
-        setInfo(null)
-        setStatus({ text: `Could not show ${file.name}: ${String(shown.reason?.message ?? shown.reason)}`, error: true })
-      } else if (read.status === 'rejected') {
-        setHasModel(true)
-        setInfo(null)
-        setStatus({
-          text: `${read.reason?.message ?? read.reason} Without it there are no storeys, properties or export.`,
-          error: true,
-        })
-      } else {
-        await v.setStoreys(read.value)
-        setHasModel(true)
-        setInfo(read.value)
-        setStoreys(storeyList(v))
-        setStatus(null)
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer())
+        // Both at once: the browser draws the model while IfcOpenShell reads it.
+        const [shown, read] = await Promise.allSettled([v.load(file.name, bytes), uploadModel(file)])
+        if (shown.status === 'rejected') {
+          setHasModel(false)
+          setInfo(null)
+          setStatus({ text: `Could not show ${file.name}: ${String(shown.reason?.message ?? shown.reason)}`, error: true })
+        } else if (read.status === 'rejected') {
+          setHasModel(true)
+          setInfo(null)
+          setStatus({
+            text: `${read.reason?.message ?? read.reason} Without it there are no storeys, properties or export.`,
+            error: true,
+          })
+        } else {
+          await v.setStoreys(read.value)
+          setHasModel(true)
+          setInfo(read.value)
+          setStoreys(storeyList(v))
+          setStatus(null)
+        }
+      } catch (e) {
+        setStatus({ text: `Could not load ${file.name}: ${(e as Error).message}`, error: true })
+      } finally {
+        setBusy(false)
       }
-      setBusy(false)
     },
     [busy],
   )

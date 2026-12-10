@@ -14,7 +14,6 @@ import hashlib
 import json
 import os
 import re
-import time
 from functools import lru_cache
 from pathlib import Path
 
@@ -52,12 +51,11 @@ def add_model(name: str, data: bytes) -> dict:
 
     d.mkdir(parents=True, exist_ok=True)
     (d / "model.ifc").write_bytes(data)
-    t0 = time.perf_counter()
     try:
         f = opened(model_id, force_path=d / "model.ifc")
     except Exception as e:
         raise ValueError(f"IfcOpenShell could not read {name}: {e}") from e
-    result = {"version": INFO_VERSION, "id": model_id, "name": name, **ifc.info(f), "readSeconds": round(time.perf_counter() - t0, 2)}
+    result = {"version": INFO_VERSION, "id": model_id, "name": name, **ifc.info(f)}
     tmp = d / "info.tmp"
     tmp.write_text(json.dumps(result, separators=(",", ":")))
     tmp.replace(d / "info.json")  # atomic: a reader never sees half a file

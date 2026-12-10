@@ -12,6 +12,8 @@ from the viewer's coordinates before sending.
 
 from __future__ import annotations
 
+import threading
+
 import ifcopenshell
 import ifcopenshell.api.context
 import ifcopenshell.api.geometry
@@ -30,6 +32,8 @@ CLASSES = {
     "IFC2X3": {"diffuser": ("IfcFlowTerminal", None), "ahu": ("IfcEnergyConversionDevice", None)},
 }
 COLOURS = {"diffuser": (0.96, 0.96, 0.94), "ahu": (0.45, 0.50, 0.56)}
+#: The owner settings are global to ifcopenshell: one export at a time, put back after.
+_owner_lock = threading.Lock()
 
 
 def _owner_history_for_ifc2x3(f: ifcopenshell.file) -> None:
@@ -73,6 +77,16 @@ def _style(f: ifcopenshell.file, rgb: tuple):
 def add_equipment(f: ifcopenshell.file, items: list[dict]) -> list:
     """Adds each item (kind, name, storeyGuid, x, y, z = centre of its underside,
     width, depth, height, airflowLps; metres) to `f`. Returns the new elements."""
+    settings = ifcopenshell.api.owner.settings
+    with _owner_lock:
+        saved = settings.get_user, settings.get_application
+        try:
+            return _add_equipment(f, items)
+        finally:
+            settings.get_user, settings.get_application = saved
+
+
+def _add_equipment(f: ifcopenshell.file, items: list[dict]) -> list:
     schema = "IFC2X3" if f.schema == "IFC2X3" else "IFC4"
     if schema == "IFC2X3":
         _owner_history_for_ifc2x3(f)

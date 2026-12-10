@@ -11,7 +11,6 @@ export interface ModelInfo {
   layers: { ifcClass: string; count: number }[]
   /** Air terminals (diffusers, grilles) already in the model. */
   terminals: TerminalInfo[]
-  readSeconds?: number
 }
 
 /** An air terminal the IFC already has, with its airflow if the file gives one. */

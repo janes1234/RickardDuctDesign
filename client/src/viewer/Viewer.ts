@@ -175,12 +175,10 @@ export class Viewer {
     this.heights.clear()
     this.clearGrown()
     this.equipment.setStorey(null)
-    const t0 = performance.now()
     this.model = await this.ifcLoader.load(bytes, true, name)
     const [dx, dy, dz] = await this.model.getCoordinates()
     this.offset.set(dx, dy, dz)
     await this.fit3d()
-    return (performance.now() - t0) / 1000
   }
 
   /**

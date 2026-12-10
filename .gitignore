@@ -510,3 +510,6 @@ server/data/
 # Claude Code (local only)
 .claude/
 CLAUDE.md
+
+# LibreOffice lock files
+.~lock.*#

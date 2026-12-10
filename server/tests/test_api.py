@@ -172,3 +172,16 @@ def test_grow_resizes_a_copy_only(client):
     # Nothing saved: the stored model is as uploaded.
     assert client.get(f"/api/models/{info['id']}/model.ifc").content == ifc
     assert client.post(f"/api/models/{info['id']}/elements/{ids['wall']}/grow", json={"steps": 1}).status_code == 422
+
+
+def test_ifc2x3_export_leaves_no_owner_settings_behind():
+    import ifcopenshell.api.owner.settings as owner
+
+    from app.export import add_equipment
+
+    f = ifcopenshell.file.from_string(building("IFC2X3").decode())
+    before = owner.get_user, owner.get_application
+    storey = f.by_type("IfcBuildingStorey")[0].GlobalId
+    add_equipment(f, [{"kind": "ahu", "name": "A", "storeyGuid": storey, "x": 0, "y": 0, "z": 0,
+                       "width": 1, "depth": 1, "height": 1}])
+    assert (owner.get_user, owner.get_application) == before
