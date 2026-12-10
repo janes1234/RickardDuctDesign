@@ -4,7 +4,7 @@
 // element in the workspace expands the tree down to it and scrolls it into view.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Equipment, Selection } from '../types'
-import { ChevronIcon, EyeIcon } from './Icons'
+import { ChevronIcon, CollapseAllIcon, ExpandAllIcon, EyeIcon } from './Icons'
 
 export type TreeGroup = { ifcClass: string; items: { localId: number; guid: string; name: string }[] }
 
@@ -118,6 +118,18 @@ export function ModelTree(props: Props) {
 
   if (!storeys.length) return <p className="muted panel">No storeys</p>
 
+  // Every storey and every group in it, down to the elements.
+  const expandAll = () =>
+    setOpen(
+      new Set(
+        storeys.flatMap((s) => [
+          s.guid,
+          ...(tree.get(s.guid) ?? []).map((g) => `${s.guid}/${g.ifcClass}`),
+          ...EQUIPMENT_GROUPS.map(([kind]) => `${s.guid}/${kind}`),
+        ]),
+      ),
+    )
+
   return (
     <ul className="tree" role="tree" aria-label="Model tree" ref={list}>
       <li>
@@ -125,6 +137,16 @@ export function ModelTree(props: Props) {
           selected: focus === null,
           onClick: props.onAllStoreys,
           title: 'Show every storey',
+          tail: (
+            <span className="tree-tools">
+              <button className="icon" title="Expand all" aria-label="Expand all" onClick={expandAll}>
+                <ExpandAllIcon />
+              </button>
+              <button className="icon" title="Collapse all" aria-label="Collapse all" disabled={!open.size} onClick={() => setOpen(new Set())}>
+                <CollapseAllIcon />
+              </button>
+            </span>
+          ),
         })}
       </li>
       {[...storeys].reverse().map((s) => {

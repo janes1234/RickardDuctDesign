@@ -1,6 +1,8 @@
 // Tool strip docked on the left edge of the workspace, always visible: Select, Diffuser,
 // AHU, Ducting, and, set apart below them, Design (routes and sizes the ducts).
-import { AhuIcon, DesignIcon, DiffuserIcon, DuctIcon, SelectIcon } from './Icons'
+// Each tool has its name floating beside it; an arrow that shows on hover hides the names.
+import { useEffect, useState } from 'react'
+import { AhuIcon, ChevronIcon, DesignIcon, DiffuserIcon, DuctIcon, SelectIcon } from './Icons'
 
 export type Tool = 'select' | 'diffuser' | 'ahu' | 'duct'
 
@@ -17,9 +19,13 @@ const TOOLS: { id: Tool; label: string; key: string; Icon: () => React.JSX.Eleme
   { id: 'duct', label: 'Ducting', key: 'R', Icon: DuctIcon },
 ]
 
+const NAMES_KEY = 'duct-design:tool-names'
+
 export function ToolPalette({ tool, disabled, onTool }: Props) {
+  const [names, setNames] = useState(() => localStorage.getItem(NAMES_KEY) !== 'off')
+  useEffect(() => localStorage.setItem(NAMES_KEY, names ? 'on' : 'off'), [names])
   return (
-    <div className="palette" role="toolbar" aria-label="Tools" aria-orientation="vertical">
+    <div className="palette" role="toolbar" aria-label="Tools" aria-orientation="vertical" data-names={names}>
       {TOOLS.map(({ id, label, key, Icon }) => (
         <button
           key={id}
@@ -31,12 +37,29 @@ export function ToolPalette({ tool, disabled, onTool }: Props) {
           onClick={() => onTool(id)}
         >
           <Icon />
+          <span className="tool-name" aria-hidden>
+            {label} <kbd>{key}</kbd>
+          </span>
         </button>
       ))}
       <hr />
       {/* Not wired yet: routes and sizes the ducts in a later step. */}
       <button className="icon tool primary" disabled={disabled} aria-label="Design" title="Design the ducts (coming next)" onClick={() => {}}>
         <DesignIcon />
+        <span className="tool-name" aria-hidden>
+          Design
+        </span>
+      </button>
+      <button
+        className="icon names-toggle"
+        title={names ? 'Hide tool names' : 'Show tool names'}
+        aria-label={names ? 'Hide tool names' : 'Show tool names'}
+        aria-pressed={names}
+        onClick={() => setNames(!names)}
+      >
+        <span className="names-arrow" data-open={names}>
+          <ChevronIcon />
+        </span>
       </button>
     </div>
   )

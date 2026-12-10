@@ -206,3 +206,17 @@ export const TreeIcon = () => (
     <path d="M3 2.5v9h3.5M3 6.5h3.5M9 6.5h4.5M9 11.5h4.5M9 2.5h4.5M3 2.5h3.5" />
   </Svg>
 )
+
+/** Expand all: two chevrons opening down. */
+export const ExpandAllIcon = () => (
+  <Svg>
+    <path d="M4.5 4l3.5 3.5L11.5 4M4.5 8.5L8 12l3.5-3.5" />
+  </Svg>
+)
+
+/** Collapse all: two chevrons closing up. */
+export const CollapseAllIcon = () => (
+  <Svg>
+    <path d="M4.5 7.5L8 4l3.5 3.5M4.5 12L8 8.5l3.5 3.5" />
+  </Svg>
+)

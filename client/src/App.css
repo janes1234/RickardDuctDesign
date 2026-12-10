@@ -638,7 +638,7 @@ kbd {
   bottom: 0;
   width: 10px;
   z-index: 5;
-  cursor: col-resize;
+  cursor: var(--cursor-resize);
   touch-action: none;
 }
 
@@ -650,9 +650,15 @@ kbd {
   left: -5px;
 }
 
+/* The ↔ is drawn by us: Firefox on Linux takes named cursors from the desktop theme, and
+   some themes (whiteglass) have no resize cursor at all, so it showed the plain arrow. */
+:root {
+  --cursor-resize: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24'%3E%3Cpath d='M2 12l5-5v3h10V7l5 5-5 5v-3H7v3z' fill='%23000' stroke='%23fff' stroke-width='1.5' stroke-linejoin='round'/%3E%3C/svg%3E") 12 12, ew-resize;
+}
+
 html.resizing,
 html.resizing * {
-  cursor: col-resize !important;
+  cursor: var(--cursor-resize) !important;
   user-select: none;
 }
 
@@ -722,6 +728,17 @@ html.resizing * {
 }
 
 /* ── Model tree ──────────────────────────────────────────────────────────── */
+.tree-tools {
+  display: flex;
+}
+
+.tree-tools button {
+  width: 22px;
+  height: 22px;
+  border-color: transparent;
+  background: transparent;
+}
+
 .tree,
 .tree ul {
   list-style: none;
@@ -816,4 +833,100 @@ html.resizing * {
   .tree-row:hover:not([aria-selected='true']) {
     background: var(--sunk);
   }
+}
+
+/* ── Tool names: float beside the strip (like labels on a drawing); the arrow hides them. */
+.palette button.tool {
+  position: relative;
+}
+
+.tool-name {
+  position: absolute;
+  left: calc(100% + 10px);
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 var(--s2);
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: calc(var(--r-lg) - 4px);
+  box-shadow: var(--shadow-float);
+  transition:
+    opacity var(--t-pop) var(--ease-out),
+    transform var(--t-pop) var(--ease-out);
+}
+
+.tool-name kbd {
+  font-size: 10px;
+}
+
+.palette button.tool:disabled .tool-name {
+  color: var(--ink-muted);
+}
+
+.palette[data-names='false'] .tool-name {
+  opacity: 0;
+  transform: translate(-6px, -50%);
+  pointer-events: none;
+  transition-duration: var(--t-exit);
+}
+
+/* The arrow sits under the strip and shows when the pointer comes to the strip. */
+.names-toggle {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 50%;
+  translate: -50% 0;
+  width: 24px;
+  height: 18px;
+  border-radius: calc(var(--r-lg) - 4px);
+  background: var(--surface);
+  border-color: var(--hairline);
+  box-shadow: var(--shadow-float);
+  opacity: 0;
+  transition: opacity var(--t-pop) var(--ease-out);
+}
+
+.palette:hover .names-toggle,
+.names-toggle:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .names-toggle {
+    opacity: 1;
+  }
+}
+
+/* Extends the strip's hover area down to the arrow, so it stays while you reach for it.
+   ::before, not ::after: it must paint under the arrow, or it takes the arrow's clicks. */
+.palette::before {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  height: 26px;
+}
+
+.names-arrow {
+  display: grid;
+  place-items: center;
+  transform: rotate(-90deg);
+  transition: transform var(--t-flip) var(--ease-out);
+}
+
+.names-arrow[data-open='false'] {
+  transform: rotate(90deg);
+}
+
+.names-toggle[aria-pressed='true'] {
+  background: var(--surface);
+  border-color: var(--hairline);
 }
