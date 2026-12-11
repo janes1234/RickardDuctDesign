@@ -70,8 +70,16 @@ export const MeasureIcon = () => (
 /** Snap: a right angle with its arc, like a drafting square. */
 export const SnapIcon = () => (
   <Svg>
-    <path d="M4 1.5v13M1.5 12h13" />
-    <path d="M4 7a5 5 0 0 1 5 5" />
+    <path d="M3 2v6.5a5 5 0 0 0 10 0V2h-3v6.5a2 2 0 0 1-4 0V2z" />
+    <path d="M3 5h3M10 5h3" />
+  </Svg>
+)
+
+/** Ortho: a right angle with its square mark. */
+export const OrthoIcon = () => (
+  <Svg>
+    <path d="M3 2.5v11h11" />
+    <path d="M3 9.5h4v4" />
   </Svg>
 )
 
@@ -190,6 +198,22 @@ export const StatsIcon = () => (
 export const LayersIcon = () => (
   <Svg>
     <path d="M8 2.5l6 3-6 3-6-3zM2 8.5l6 3 6-3M2 11l6 3 6-3" />
+  </Svg>
+)
+
+/** Obstacle: a hatched block. */
+export const ObstacleIcon = () => (
+  <Svg>
+    <rect x="2.5" y="4.5" width="11" height="7" />
+    <path d="M2.5 9.5l5-5M6.5 11.5l7-7M10.5 11.5l3-3" />
+  </Svg>
+)
+
+/** Warnings: a triangle with a mark. */
+export const WarningIcon = () => (
+  <Svg>
+    <path d="M8 2L14.5 13.5h-13z" />
+    <path d="M8 6.5v3.5M8 12h.01" />
   </Svg>
 )
 

@@ -1,6 +1,6 @@
 // The view cube buttons float top-right over the workspace (3D, the six sides, Fit), so they
-// stay in reach with the panels collapsed. Top and bottom need a storey (pick one in the
-// model tree); the four sides work on the whole building too.
+// stay in reach with the panels collapsed. Top and bottom show the focused storey, or the
+// whole building with All storeys; so do the four sides.
 import type { ViewId } from '../types'
 import { CubeIcon, FitIcon, ViewCubeIcon, type Face } from './Icons'
 
@@ -24,7 +24,7 @@ interface ViewProps {
 
 export function ViewButtons({ view, focus, disabled, onView, onFit }: ViewProps) {
   const idOf = (face: Face): ViewId | null =>
-    face === 'top' || face === 'bottom' ? (focus ? `${face === 'top' ? 'plan' : 'bottom'}:${focus}` : null) : face
+    face === 'top' || face === 'bottom' ? `${face === 'top' ? 'plan' : 'bottom'}:${focus ?? 'all'}` : face
   return (
     <div className="viewbar" role="toolbar" aria-label="Views">
       <button className="icon tool" aria-pressed={view === '3d'} aria-label="3D" disabled={disabled} title="3D: look only (3)" onClick={() => onView('3d')}>

@@ -7,12 +7,14 @@ const NOT_RUNNING = 'The IFC server is not running. Start it: see server/README.
 /** The response if OK; else an Error with the server's message (FastAPI's `detail`). */
 async function check(r: Response) {
   if (r.ok) return r
+  const text = await r.text()
   let detail: unknown
   try {
-    detail = (await r.json())?.detail
+    detail = JSON.parse(text)?.detail
   } catch {
-    /* not JSON: the dev proxy answers like this when the server is down */
+    /* not JSON: the dev proxy's empty answer when the server is down, or a crash in it */
   }
+  if (text.startsWith('Internal Server Error')) throw new Error('The IFC server hit an error: see its console.')
   if (detail === undefined && r.status >= 500) throw new Error(NOT_RUNNING)
   throw new Error(typeof detail === 'string' ? detail : `${r.status} ${r.statusText}`)
 }
@@ -25,6 +27,14 @@ export async function uploadModel(file: File): Promise<ModelInfo> {
     throw new Error(NOT_RUNNING)
   })
   return (await check(r)).json()
+}
+
+/** The dev canvas: an empty building from the server, to load as if it were imported. */
+export async function devCanvas(): Promise<File> {
+  const r = await fetch('api/dev-canvas.ifc').catch(() => {
+    throw new Error(NOT_RUNNING)
+  })
+  return new File([await (await check(r)).blob()], 'Dev canvas.ifc')
 }
 
 export async function getElement(modelId: string, guid: string): Promise<ElementData> {
@@ -53,6 +63,8 @@ export interface ExportItem {
   width: number
   depth: number
   height: number
+  /** Turned about Z, degrees counter-clockwise from above. */
+  rot: number
   airflowLps: number | null
 }
 

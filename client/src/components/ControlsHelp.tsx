@@ -16,6 +16,7 @@ const ROWS: [string, string][] = [
   ['R', 'Ducting'],
   ['M', 'Measure'],
   ['F3', 'Snap on or off'],
+  ['F8', 'Ortho on or off (duct straights along X, Y or Z)'],
   ['V', 'Select'],
   ['Shift+click', 'Add to selection'],
   ['Drag an item', '2D: move it, or the selection'],
@@ -25,6 +26,7 @@ const ROWS: [string, string][] = [
   ['Esc', 'Back to Select · clear'],
   ['Del', 'Delete selected'],
   ['F', 'Zoom to fit'],
+  ['H', 'Hide the selected model elements'],
   ['3', '3D view'],
   ['Ctrl+O', 'Import IFC'],
 ]

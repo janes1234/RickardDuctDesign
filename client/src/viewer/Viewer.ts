@@ -6,7 +6,7 @@ import * as OBC from '@thatopen/components'
 import * as FRAGS from '@thatopen/fragments'
 import workerUrl from '@thatopen/fragments/worker?url'
 import * as THREE from 'three'
-import type { Equipment, EquipmentKind, ModelInfo, Selection, ViewId } from '../types'
+import type { Duct, Equipment, EquipmentKind, ModelInfo, Selection, ViewId } from '../types'
 import { EquipmentLayer, hvacTint, isClear, selectTint, snapAlign } from './equipment'
 import { showItems } from './visibility'
 import { followTheme, token } from './theme'
@@ -70,15 +70,25 @@ export interface Measure {
 
 /** Snapping lines items up within this many pixels of another's centre. */
 const SNAP_PX = 10
+/** A duct run starts on an AHU spigot or a duct within this many pixels of the cursor. */
+const PICK_PX = 14
 
 export interface ViewerCallbacks {
   /** `additive`: Shift or Ctrl was held, so add to (or toggle in) the selection. */
   onSelect(sel: Selection, additive: boolean): void
   onPlace(kind: EquipmentKind, at: THREE.Vector3, storeyGuid: string): void
-  /** Placed items dragged to new spots (viewer axes) in a 2D view, clear of everything. */
+  /** Placed items dragged to new spots (viewer axes) in a 2D view; clashing ones stay red. */
   onMove(moves: { id: string; at: THREE.Vector3 }[]): void
+  /** A hover button on a placed item was clicked: turn it by `deg` (counter-clockwise from above). */
+  onRotate(id: string, deg: 90 | -90): void
+  /** A duct run was drawn (viewer axes, two points or more). */
+  onDuct(points: THREE.Vector3[], storeyGuid: string): void
+  /** The duct tool's state, for the hint: drawing a run or not, and what is under the cursor. */
+  onDuctState(drawing: boolean, snap: 'start' | 'connect' | null): void
   /** The measure tool's reading (m, IFC axes: x east, y north, z up); null: none. */
   onMeasure(m: Measure | null): void
+  /** Placed items that run into the model or each other (worked out after every change). */
+  onClashes(ids: string[]): void
   /** The preview under the cursor: clear, clashing, or none (cursor off the model). */
   onPreview(state: 'clear' | 'clash' | null): void
 }
@@ -101,6 +111,14 @@ export class Viewer {
   private placing: PlaceSpec | null = null
   /** Line items up with each other while placing, dragging and measuring. */
   snap = true
+  /** Duct straights lock to the plan's X or Y axis. */
+  ortho = false
+  /** The duct tool: points of the run being drawn (the first on a spigot or a duct). */
+  private ducting: { points: THREE.Vector3[]; storey: Storey | null } | null = null
+  private ductTool = false
+  /** The placed item under the cursor in a 2D view, and its rotate buttons (on its middle). */
+  private hoverId: string | null = null
+  private readonly rotateButtons = document.createElement('div')
   private measuring = false
   /** The measure's first point, once clicked. */
   private measureFrom: THREE.Vector3 | null = null
@@ -145,6 +163,20 @@ export class Viewer {
     this.measureLabel.className = 'measure-label'
     this.measureLabel.hidden = true
     container.append(this.measureLabel)
+    this.rotateButtons.className = 'rotate-handles'
+    this.rotateButtons.hidden = true
+    for (const [deg, text, label] of [[90, '↺', 'Rotate 90° counter-clockwise'], [-90, '↻', 'Rotate 90° clockwise']] as const) {
+      const b = document.createElement('button')
+      b.textContent = text
+      b.title = b.ariaLabel = label
+      b.addEventListener('click', () => this.hoverId && this.cb.onRotate(this.hoverId, deg))
+      this.rotateButtons.append(b)
+    }
+    // Back onto the canvas, its pointermove takes over; anywhere else, the buttons go.
+    this.rotateButtons.addEventListener('pointerleave', (e) => {
+      if (e.relatedTarget !== this.world.renderer?.three.domElement) this.hoverId = null
+    })
+    container.append(this.rotateButtons)
     const worlds = this.components.get(OBC.Worlds)
     const world = worlds.create<OBC.SimpleScene, OBC.OrthoPerspectiveCamera, OBC.SimpleRenderer>()
     world.scene = new OBC.SimpleScene(this.components)
@@ -166,6 +198,8 @@ export class Viewer {
       r.render(overlay, world.camera.three)
       r.autoClear = true
       this.placeMeasureLabel()
+      this.placeRotateButtons()
+      this.sizeWarnings()
     })
 
     // A plain grid with no fade into a hazy horizon; shown in 2D views only (switchView).
@@ -276,7 +310,9 @@ export class Viewer {
     this.views.createElevations({
       combine: true,
       world: this.world,
-      namingCallback: () => ({ front: 'front', back: 'back', left: 'left', right: 'right' }),
+      // That Open's "left" looks from the east (+X) and its "right" from the west: swapped, so our
+      // Left is seen from the west and Right from the east, as on a drawing. Front is from the south.
+      namingCallback: () => ({ front: 'front', back: 'back', left: 'right', right: 'left' }),
     })
   }
 
@@ -292,10 +328,21 @@ export class Viewer {
     return new THREE.Vector3(p.x + o.x, p.z + o.y, -p.y + o.z)
   }
 
+  /** The model's local ids of elements by GlobalId (the unknown left out). */
+  async localIdsOf(guids: string[]) {
+    if (!this.model) return []
+    return (await this.model.getLocalIdsByGuids(guids)).filter((id): id is number => id !== null && id !== undefined)
+  }
+
   /** Shows the placed equipment (positions in IFC coordinates). */
   setEquipment(list: Equipment[]) {
     this.equipment.sync(list.map((e) => ({ ...e, at: this.fromIfc(e.at) })))
     void this.markClashes()
+  }
+
+  /** Shows the user's duct runs (IFC coordinates). */
+  setDucts(list: Duct[]) {
+    this.equipment.setDucts(list.map((d) => ({ id: d.id, storeyGuid: d.storeyGuid, points: d.points.map((p) => this.fromIfc(p)) })))
   }
 
   private clashRun = 0
@@ -309,6 +356,7 @@ export class Viewer {
       return !isClear(it.at, it.size, [...model, ...this.equipment.boxes([id])])
     })
     this.equipment.setClashing(clashing)
+    this.cb.onClashes(clashing)
   }
 
   // ── Grown ducts (proof of concept) ───────────────────────────────────────────
@@ -399,6 +447,13 @@ export class Viewer {
       })
       under.range = hi - lo + 2
     }
+    // The whole building from above and below (All storeys): the same, around everything.
+    const box = this.model?.box
+    if (box && !box.isEmpty()) {
+      const range = box.max.y - box.min.y + 2
+      this.views.create(new THREE.Vector3(0, -1, 0), new THREE.Vector3(c.x, box.max.y + 1, c.z), { id: 'plan:all', world: this.world }).range = range
+      this.views.create(new THREE.Vector3(0, 1, 0), new THREE.Vector3(c.x, box.min.y - 1, c.z), { id: 'bottom:all', world: this.world }).range = range
+    }
   }
 
   async switchView(view: ViewId) {
@@ -415,11 +470,30 @@ export class Viewer {
       const storey = this.storeyOf(view)
       const box = await this.boxOf(storey ?? this.focus)
       if (box && !box.isEmpty()) await this.world.camera.controls.fitToBox(box, false, { cover: false })
+      await this.backOut()
     }
     this.grid.visible = view !== '3d'
     this.model?.useCamera(this.world.camera.three)
     this.fragments.core.update(true)
     this.view = view
+  }
+
+  /**
+   * Fitting moves a 2D view's target to the middle of the model but keeps the camera's short
+   * offset from it, which leaves the camera inside the model: whatever is between it and the
+   * viewer (an AHU on the near side) fell behind it and was not drawn. Back it out past
+   * everything; in a parallel view the distance changes nothing else.
+   */
+  private async backOut() {
+    const c = this.world.camera.controls
+    const target = c.getTarget(new THREE.Vector3())
+    const look = target.clone().sub(c.getPosition(new THREE.Vector3())).normalize()
+    if (!this.model || this.model.box.isEmpty()) return
+    const { center, radius } = this.model.box.getBoundingSphere(new THREE.Sphere())
+    // Just outside the model's near side: the far plane (1 km) must still reach its far side.
+    const back = target.clone().sub(center).dot(look) + radius + 5
+    const from = target.clone().addScaledVector(look, -back)
+    await c.setLookAt(from.x, from.y, from.z, target.x, target.y, target.z, false)
   }
 
   private async fit3d() {
@@ -564,6 +638,8 @@ export class Viewer {
     this.selectEdges.removeFromParent()
     this.grownEdges.removeFromParent()
     this.equipment.select(sel?.kind === 'equipment' ? sel.ids : [])
+    this.equipment.selectDucts(sel?.kind === 'duct' ? sel.ids : [])
+    this.equipment.selectFlex(sel?.kind === 'flex' ? sel.ids : [])
     this.selectedGuids = new Set(sel?.kind === 'ifc' ? sel.guids : [])
     for (const [guid, { mesh }] of this.grown) mesh.material = this.selectedGuids.has(guid) ? this.grownSelected : this.grownMaterial
     if (sel?.kind === 'ifc') {
@@ -628,13 +704,26 @@ export class Viewer {
     // which sees only what is on screen (hidden layers are skipped).
     const add = ev.shiftKey || ev.ctrlKey || ev.metaKey
     const ray = this.rayAt(ev)
-    const equipment = this.equipment.hit(ray)
+    // Placed items, duct runs and flex are ours: the nearest of them is the one picked.
+    const placed = this.equipment.hit(ray)
+    const run = this.equipment.hitDuct(ray)
+    const flex = this.equipment.hitFlex(ray)
+    const ours = [
+      placed && { ...placed, kind: 'equipment' as const },
+      run && { ...run, kind: 'duct' as const },
+      flex && { ...flex, kind: 'flex' as const },
+    ].filter((h) => h !== null).sort((a, b) => a.distance - b.distance)[0]
+    const equipment = ours?.kind === 'equipment' ? ours : null
+    const duct = ours && ours.kind !== 'equipment' ? ours : null
     const caster = this.components.get(OBC.Raycasters).get(this.world)
     const hit = (await caster.castRay({ items: [] })) as unknown as FRAGS.RaycastResult | null
     // Grown ducts are ours too (the picker does not see them).
     const grown = ray.intersectObjects(this.grownGroup.children.filter((m) => m.visible), false)[0]
     if (equipment && (!hit || equipment.distance <= hit.distance) && (!grown || equipment.distance <= grown.distance)) {
       return this.cb.onSelect({ kind: 'equipment', ids: [equipment.id] }, add)
+    }
+    if (duct && !equipment && (!hit || duct.distance <= hit.distance) && (!grown || duct.distance <= grown.distance)) {
+      return this.cb.onSelect({ kind: duct.kind, ids: [duct.id] }, add)
     }
     if (grown && (!hit || grown.distance <= hit.distance)) {
       const { guid } = grown.object.userData as { guid: string }
@@ -668,6 +757,108 @@ export class Viewer {
     this.snapAt(at, ev, plane)
     const obstacles = [...(await this.getObstacles()), ...this.equipment.boxes()]
     return { at, storey, clear: isClear(at, this.placing.size, obstacles) }
+  }
+
+  // ── Ducting ──────────────────────────────────────────────────────────────────
+  /** Starts or stops the duct tool; stopping keeps a run of two points or more. */
+  setDucting(on: boolean) {
+    this.finishDuct()
+    this.ductTool = on
+  }
+
+  /** Ends the run being drawn: kept if it has a straight. */
+  finishDuct() {
+    const d = this.ducting
+    this.ducting = null
+    this.equipment.showDraft([])
+    this.equipment.showSnap(null)
+    this.cb.onDuctState(false, null)
+    if (d && d.points.length > 1 && d.storey) this.cb.onDuct(d.points, d.storey.guid)
+  }
+
+  /** Takes back the last point of the run being drawn; false: no run to take from. */
+  undoDuctPoint() {
+    const d = this.ducting
+    if (!d) return false
+    d.points.pop()
+    if (d.points.length < 2) this.ducting = null
+    this.equipment.showDraft(d.points.length > 1 ? d.points : [])
+    return true
+  }
+
+  private toScreen(p: THREE.Vector3) {
+    const v = p.clone().project(this.world.camera.three)
+    const r = this.world.renderer!.three.domElement.getBoundingClientRect()
+    return new THREE.Vector2(r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height)
+  }
+
+  /** The storey a point at height `y` (viewer) is in: the open one, else the one its band holds. */
+  private storeyAt(y: number) {
+    const open = this.view === '3d' ? undefined : this.storeyOf(this.view)
+    return open ?? this.focus ?? this.storeys.find((s) => y >= s.level - 0.01 && y < s.top) ?? this.storeys.at(-1) ?? null
+  }
+
+  /**
+   * What a click with the duct tool would add, in any 2D view. Before a run: a start on an AHU
+   * spigot or on any duct (a branch), else nothing. During one: the cursor on the view's plane
+   * through the last point (squared to an axis with ortho), or, near a duct, a connection to it
+   * (with a drop or rise first if it is at another height), which ends the run.
+   */
+  private ductPoint(ev: PointerEvent): { points: THREE.Vector3[]; snap: 'start' | 'connect' | null } | null {
+    if (this.view === '3d') return null
+    const ray = this.rayAt(ev).ray
+    const pts = this.ducting?.points
+    const last = pts?.at(-1)
+    let free: THREE.Vector3 | null = null
+    if (last) {
+      const look = this.world.camera.three.getWorldDirection(new THREE.Vector3())
+      free = ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(look, last), new THREE.Vector3())
+      if (!free) return null
+      if (this.ortho) {
+        const d = free.clone().sub(last)
+        const axis = (['x', 'y', 'z'] as const).reduce((a, b) => (Math.abs(d[b]) > Math.abs(d[a]) ? b : a))
+        for (const k of ['x', 'y', 'z'] as const) if (k !== axis) free[k] = last[k]
+      }
+    }
+    const targets = last ? [] : [...this.equipment.spigots()]
+    for (const [a, b] of this.equipment.ductSegments()) {
+      const at = new THREE.Vector3()
+      if (free) new THREE.Line3(a, b).closestPointToPoint(free, true, at)
+      else ray.distanceSqToSegment(a, b, undefined, at)
+      if (pts && at.distanceTo(pts[0]) < 0.3) continue // the duct this run starts from
+      targets.push(at)
+    }
+    const from = free ? this.toScreen(free) : new THREE.Vector2(ev.clientX, ev.clientY)
+    const near = targets
+      .map((at) => ({ at, px: this.toScreen(at).distanceTo(from) }))
+      .filter((c) => c.px <= PICK_PX)
+      .sort((a, b) => a.px - b.px)[0]?.at
+    if (!last) return near ? { points: [near], snap: 'start' } : null
+    if (!near) return { points: [free!], snap: null }
+    // At another height: across at the run's height first, then down (or up) into the duct.
+    const elbow = new THREE.Vector3(near.x, last.y, near.z)
+    return { points: Math.abs(near.y - last.y) > 0.01 && elbow.distanceTo(last) > 0.01 ? [elbow, near] : [near], snap: 'connect' }
+  }
+
+  /** Keeps the rotate buttons on the hovered item's middle (after every render). */
+  private placeRotateButtons() {
+    const b = this.rotateButtons
+    const it = this.hoverId && this.view !== '3d' && !this.placing && !this.measuring && !this.ductTool ? this.equipment.get(this.hoverId) : null
+    if (!it || it.kind === 'diffuser') return void (b.hidden = true) // a square diffuser looks the same turned
+    b.hidden = false
+    if (!it) return
+    const p = this.toScreen(it.at.setY(it.at.y + it.size.h / 2))
+    const rect = this.world.renderer!.three.domElement.getBoundingClientRect()
+    b.style.left = `${p.x - rect.left}px`
+    b.style.top = `${p.y - rect.top}px`
+  }
+
+  /** Warning triangles: about 32 px in 2D (the orthographic camera draws sprites in metres). */
+  private sizeWarnings() {
+    const cam = this.world.camera.three
+    if (!(cam instanceof THREE.OrthographicCamera)) return this.equipment.setWarningSize(0.05)
+    const mPerPx = (cam.top - cam.bottom) / cam.zoom / this.world.renderer!.three.domElement.clientHeight
+    this.equipment.setWarningSize(32 * mPerPx)
   }
 
   /** The plane the cursor works on in a 2D view: level `y` from above or below. */
@@ -771,7 +962,7 @@ export class Viewer {
     canvas.parentElement!.addEventListener(
       'pointerdown',
       (e) => {
-        if (e.button !== 0 || this.view === '3d' || this.placing || this.measuring) return
+        if (e.button !== 0 || e.target !== canvas || this.view === '3d' || this.placing || this.measuring || this.ductTool) return
         const hit = this.equipment.hit(this.rayAt(e))
         const item = hit && this.equipment.get(hit.id)
         if (!item) return
@@ -808,7 +999,7 @@ export class Viewer {
         const obstacles = [...(await this.getObstacles()), ...this.equipment.boxes([...d.from.keys()])]
         if (drag !== d) return // released while the obstacles loaded
         const clear = [...d.from].every(([id, a]) => isClear(a.clone().add(delta), d.sizes.get(id)!, obstacles))
-        d.delta = clear ? delta : null
+        d.delta = delta // dropped on a clash it still moves, and stays red
         this.equipment.dragTo(d.from, delta, clear)
         this.cb.onPreview(clear ? 'clear' : 'clash')
         return
@@ -821,7 +1012,18 @@ export class Viewer {
         }
         return
       }
-      if (!this.placing) return
+      if (this.ductTool) {
+        const p = this.ductPoint(e)
+        this.equipment.showSnap(p?.snap ? p.points.at(-1)! : null)
+        if (this.ducting && p) this.equipment.showDraft([...this.ducting.points, ...p.points])
+        this.cb.onDuctState(!!this.ducting, p?.snap ?? null)
+        return
+      }
+      if (!this.placing) {
+        if (this.view === '3d') return
+        this.hoverId = this.equipment.hit(this.rayAt(e))?.id ?? null
+        return
+      }
       const mine = ++moveToken
       const p = await this.previewAt(e)
       if (mine !== moveToken) return // a newer move already answered
@@ -833,7 +1035,8 @@ export class Viewer {
       this.equipment.showPreview(p.at, this.placing.size, p.clear, this.placing.kind)
       this.cb.onPreview(p.clear ? 'clear' : 'clash')
     })
-    canvas.addEventListener('pointerleave', () => {
+    canvas.addEventListener('pointerleave', (e) => {
+      if (!this.rotateButtons.contains(e.relatedTarget as Node)) this.hoverId = null
       moveToken++
       this.equipment.hidePreview()
       this.cb.onPreview(null)
@@ -845,7 +1048,7 @@ export class Viewer {
         this.equipment.dragTo(from, null)
         this.cb.onPreview(null)
         if (delta) this.cb.onMove([...from].map(([id, at]) => ({ id, at: at.clone().add(delta) })))
-        else this.pick(e) // a click (or a drop on a clash): select as before, Shift adds
+        else this.pick(e) // a click: select as before, Shift adds
         return
       }
       if (!down || e.button !== 0) return
@@ -865,14 +1068,28 @@ export class Viewer {
         this.measureFrom = null
         return
       }
+      if (this.ductTool) {
+        const p = this.ductPoint(e)
+        if (!p) return
+        const pts = this.ducting?.points
+        if (!pts) this.ducting = { points: p.points, storey: this.storeyAt(p.points[0].y) }
+        // A double-click's second press adds nothing.
+        else for (const at of p.points) if (pts.at(-1)!.distanceTo(at) > 0.01) pts.push(at)
+        if (pts && p.snap === 'connect') this.finishDuct()
+        else this.cb.onDuctState(true, null)
+        return
+      }
       if (!this.placing) return void this.pick(e)
       const p = await this.previewAt(e)
-      if (p?.clear && this.placing) this.cb.onPlace(this.placing.kind, p.at, p.storey.guid)
+      // Placed even where it clashes: it stays red until moved clear.
+      if (p && this.placing) this.cb.onPlace(this.placing.kind, p.at, p.storey.guid)
     })
+    canvas.addEventListener('dblclick', () => this.ductTool && this.finishDuct())
   }
 
   dispose() {
     this.measureLabel.remove()
+    this.rotateButtons.remove()
     this.stopTheme()
     this.resizeWatch.disconnect()
     this.model = null

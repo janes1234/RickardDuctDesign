@@ -98,6 +98,8 @@ def _add_equipment(f: ifcopenshell.file, items: list[dict]) -> list:
         cls, predefined = CLASSES[schema][it["kind"]]
         e = ifcopenshell.api.root.create_entity(f, ifc_class=cls, predefined_type=predefined, name=it["name"])
         m = np.eye(4)
+        a = np.radians(it.get("rot", 0))
+        m[:2, :2] = ((np.cos(a), -np.sin(a)), (np.sin(a), np.cos(a)))
         m[:3, 3] = (it["x"], it["y"], it["z"])
         ifcopenshell.api.geometry.edit_object_placement(f, product=e, matrix=m, is_si=True)
 

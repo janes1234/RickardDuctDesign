@@ -4,20 +4,23 @@
 // viewer/Viewer.ts.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type * as THREE from 'three'
-import { exportModel, growDuct, uploadModel } from './api'
-import { ImportIcon, InfoIcon, LayersIcon, PanelIcon, StatsIcon, TreeIcon } from './components/Icons'
+import { devCanvas, exportModel, growDuct, uploadModel } from './api'
+import { ImportIcon, InfoIcon, WarningIcon, LayersIcon, PanelIcon, StatsIcon, TreeIcon } from './components/Icons'
 import { ModelTree, type TreeGroup } from './components/ModelTree'
 import { ControlsHelp } from './components/ControlsHelp'
 import { LayersPanel } from './components/LayersPanel'
 import { PropertiesPanel } from './components/PropertiesPanel'
 import { SystemStats } from './components/SystemStats'
-import { Splitter } from './components/Splitter'
+import { RowSplitter, Splitter } from './components/Splitter'
 import { Toolbar } from './components/Toolbar'
 import { ToolPalette, type Tool } from './components/ToolPalette'
 import type { Measure } from './viewer/Viewer'
 import { UserInputs } from './components/UserInputs'
+import { WarningsPanel, warningsFor } from './components/WarningsPanel'
+import { unlinkedDiffusers } from './viewer/equipment'
 import { ViewButtons } from './components/ViewButtons'
 import {
+  type Duct,
   DEFAULT_INPUTS,
   DIFFUSER_DEPTH,
   type Equipment,
@@ -33,6 +36,11 @@ import { HIDDEN_BY_DEFAULT, Viewer, type PlaceSpec } from './viewer/Viewer'
 import './App.css'
 
 const EQUIPMENT_KEY = 'duct-design:equipment'
+const DUCTS_KEY = 'duct-design:ducts'
+/** Side panel sections' starting heights (px): System stats on the left, Warnings on the right. */
+const STATS_H = 150
+const WARNINGS_H = 180
+const ORTHO_KEY = 'duct-design:ortho'
 const INPUTS_KEY = 'duct-design:inputs'
 const PANELS_KEY = 'duct-design:panels'
 
@@ -42,7 +50,7 @@ const PASTE_STEP = 1 // m between a group and its copy
 
 /** "D7" after the highest D number in use, so names stay unique after deletes. */
 function nextName(kind: EquipmentKind, list: Equipment[]) {
-  const prefix = kind === 'diffuser' ? 'D' : 'AHU'
+  const prefix = kind === 'diffuser' ? 'D' : kind === 'ahu' ? 'AHU' : 'OB'
   const re = new RegExp(`^${prefix}(\\d+)$`)
   const max = Math.max(0, ...list.map((e) => Number(re.exec(e.name)?.[1] ?? 0)))
   return `${prefix}${max + 1}`
@@ -68,6 +76,9 @@ function placeSpec(kind: EquipmentKind, inputs: Inputs): PlaceSpec {
   if (kind === 'diffuser') {
     const s = inputs.diffuserSize / 1000
     return { kind, size: { w: s, d: s, h: DIFFUSER_DEPTH }, aboveFloor: inputs.ceilingHeight }
+  }
+  if (kind === 'obstacle') {
+    return { kind, size: { w: inputs.obstacleLength / 1000, d: inputs.obstacleWidth / 1000, h: inputs.obstacleHeight / 1000 }, aboveFloor: 0 }
   }
   return {
     kind,
@@ -108,11 +119,21 @@ export default function App() {
   const [selection, setSelection] = useState<Selection>(null)
   const [tool, setTool] = useState<Tool>('select')
   // The tool, as the viewer sees it: placing equipment or not.
-  const placing: EquipmentKind | null = tool === 'diffuser' || tool === 'ahu' ? tool : null
-  // Ducting: the tool is in; routing duct runs lands in the next step.
+  /** The dev canvas is open: an empty building, where obstacles can be placed. */
+  const isDevCanvas = info?.name === 'Dev canvas.ifc'
+  const placing: EquipmentKind | null = tool === 'diffuser' || tool === 'ahu' || tool === 'obstacle' ? tool : null
   const ducting = tool === 'duct'
+  /** Duct runs drawn by the user: client side only until Design sizes them. */
+  const [ducts, setDucts] = useState<Duct[]>(() => {
+    const saved = load<{ list: Duct[] }>(DUCTS_KEY, { list: [] })
+    return Array.isArray(saved.list) ? saved.list : []
+  })
+  /** Placed items that clash, as the viewer last worked out. */
+  const [clashing, setClashing] = useState<string[]>([])
+  const [ductState, setDuctState] = useState<{ drawing: boolean; snap: 'start' | 'connect' | null }>({ drawing: false, snap: null })
+  const [ortho, setOrtho] = useState(() => localStorage.getItem(ORTHO_KEY) === 'on')
   const clipboard = useRef<{ items: Equipment[]; pastes: number } | null>(null)
-  const [panels, setPanels] = useState(() => load(PANELS_KEY, { left: 232, right: 288, leftOpen: true, rightOpen: true, leftTab: 'tree' as 'tree' | 'layers' }))
+  const [panels, setPanels] = useState(() => load(PANELS_KEY, { left: 232, right: 288, leftOpen: true, rightOpen: true, leftTab: 'tree' as 'tree' | 'layers', statsH: STATS_H, warningsH: WARNINGS_H }))
   const [preview, setPreview] = useState<'clear' | 'clash' | null>(null)
   const [measure, setMeasure] = useState<Measure | null>(null)
   const [snap, setSnap] = useState(() => localStorage.getItem(SNAP_KEY) !== 'off')
@@ -147,6 +168,11 @@ export default function App() {
             const ids = prev.ids.includes(id) ? prev.ids.filter((x) => x !== id) : [...prev.ids, id]
             return ids.length ? { kind: 'equipment', ids } : null
           }
+          if ((sel.kind === 'duct' || sel.kind === 'flex') && prev?.kind === sel.kind) {
+            const id = sel.ids[0]
+            const ids = prev.ids.includes(id) ? prev.ids.filter((x) => x !== id) : [...prev.ids, id]
+            return ids.length ? { kind: sel.kind, ids } : null
+          }
           if (sel.kind === 'ifc' && prev?.kind === 'ifc') {
             const g = sel.guids[0]
             const guids = prev.guids.includes(g) ? prev.guids.filter((x) => x !== g) : [...prev.guids, g]
@@ -155,6 +181,7 @@ export default function App() {
           return sel
         }),
       onPreview: setPreview,
+      onClashes: setClashing,
       onMeasure: setMeasure,
       onPlace: (kind: EquipmentKind, at: THREE.Vector3, storeyGuid: string) => {
         const { inputs, equipment } = latest.current
@@ -175,6 +202,10 @@ export default function App() {
         setEquipment((list) => list.map((e) => (to.has(e.id) ? { ...e, at: to.get(e.id)! } : e)))
         setSelection({ kind: 'equipment', ids: [...to.keys()] })
       },
+      onRotate: (id, deg) => setEquipment((list) => list.map((e) => (e.id === id ? { ...e, rot: ((e.rot ?? 0) + deg + 360) % 360 } : e))),
+      onDuctState: (drawing, snap) => setDuctState({ drawing, snap }),
+      onDuct: (points, storeyGuid) =>
+        setDucts((list) => [...list, { id: crypto.randomUUID(), storeyGuid, points: points.map((p) => v.toIfc(p)) }]),
     })
     viewer.current = v
     if (import.meta.env.DEV) Object.assign(window, { viewer: v }) // for poking at it in the console
@@ -190,6 +221,11 @@ export default function App() {
   }, [equipment, hasModel, info])
 
   useEffect(() => {
+    localStorage.setItem(DUCTS_KEY, JSON.stringify({ list: ducts }))
+    if (hasModel) viewer.current?.setDucts(ducts)
+  }, [ducts, hasModel, info])
+
+  useEffect(() => {
     localStorage.setItem(PANELS_KEY, JSON.stringify(panels))
   }, [panels])
 
@@ -203,7 +239,13 @@ export default function App() {
 
   useEffect(() => {
     viewer.current?.setMeasuring(tool === 'measure')
+    viewer.current?.setDucting(tool === 'duct')
   }, [tool])
+
+  useEffect(() => {
+    if (viewer.current) viewer.current.ortho = ortho
+    localStorage.setItem(ORTHO_KEY, ortho ? 'on' : 'off')
+  }, [ortho])
 
   useEffect(() => {
     if (viewer.current) viewer.current.snap = snap
@@ -218,7 +260,7 @@ export default function App() {
   const switchView = useCallback(async (v: ViewId) => {
     // Top and bottom focus their storey; 3D and the sides then stay on that storey.
     const guid = v.replace(/^(plan|bottom):/, '')
-    if (guid !== v) {
+    if (guid !== v && guid !== 'all') {
       await viewer.current?.setFocus(guid)
       setFocus(guid)
     }
@@ -238,7 +280,8 @@ export default function App() {
   const showAllStoreys = useCallback(async () => {
     await viewer.current?.setFocus(null)
     setFocus(null)
-    const next = /^(plan|bottom):/.test(view) ? '3d' : view
+    // Top and bottom stay, of the whole building.
+    const next = view.replace(/^(plan|bottom):.*/, '$1:all') as ViewId
     await viewer.current?.switchView(next)
     setView(next)
   }, [view])
@@ -297,7 +340,7 @@ export default function App() {
     if (!info) return
     const known = new Set(info.storeys.map((s) => s.guid))
     const items = equipment
-      .filter((e) => known.has(e.storeyGuid))
+      .filter((e): e is Equipment & { kind: 'diffuser' | 'ahu' } => known.has(e.storeyGuid) && e.kind !== 'obstacle')
       .map((e) => ({
         kind: e.kind,
         name: e.name,
@@ -306,6 +349,7 @@ export default function App() {
         width: e.size.w,
         depth: e.size.d,
         height: e.size.h,
+        rot: e.rot ?? 0,
         airflowLps: e.airflowLps,
       }))
     setBusy(true)
@@ -374,6 +418,13 @@ export default function App() {
       })
   }, [])
 
+  /** Hides every selected model element at once (H); the selection goes with them. */
+  const hideSelection = useCallback(async () => {
+    if (selection?.kind !== 'ifc' || !viewer.current) return
+    await toggleItems(await viewer.current.localIdsOf(selection.guids), false)
+    setSelection(null)
+  }, [selection, toggleItems])
+
   /** "Increase size": the duct 1 m bigger again, from IfcOpenShell on the server. */
   const growSelected = useCallback(
     async (guid: string) => {
@@ -398,6 +449,11 @@ export default function App() {
   const deleteEquipment = useCallback((id: string | string[]) => {
     const gone = new Set(Array.isArray(id) ? id : [id])
     setEquipment((list) => list.filter((e) => !gone.has(e.id)))
+    setSelection(null)
+  }, [])
+
+  const deleteDucts = useCallback((ids: string[]) => {
+    setDucts((list) => list.filter((d) => !ids.includes(d.id)))
     setSelection(null)
   }, [])
 
@@ -468,17 +524,29 @@ export default function App() {
       if (key === 'f3') {
         e.preventDefault() // the browser's find
         setSnap((on) => !on)
+      } else if (key === 'f8') {
+        e.preventDefault()
+        setOrtho((on) => !on)
+      } else if (ducting && key === 'enter') {
+        viewer.current?.finishDuct()
+      } else if (ducting && key === 'backspace') {
+        // The last point of the run being drawn, else the last run.
+        if (!viewer.current?.undoDuctPoint()) setDucts((list) => list.slice(0, -1))
       } else if (key === 'escape') {
         if (tool !== 'select') setTool('select')
         else setSelection(null)
+      } else if ((key === 'delete' || key === 'backspace') && selection?.kind === 'duct') {
+        deleteDucts(selection.ids)
       } else if ((key === 'delete' || key === 'backspace') && selectedIds.length) {
         deleteEquipment(selectedIds)
       } else if (key === 'v') chooseTool('select')
       else if (key === 'd') chooseTool('diffuser')
       else if (key === 'a') chooseTool('ahu')
+      else if (key === 'o' && isDevCanvas) chooseTool('obstacle')
       else if (key === 'r') chooseTool('duct')
       else if (key === 'm') chooseTool('measure')
       else if (key === 'f' && hasModel) void viewer.current?.fit()
+      else if (key === 'h') void hideSelection()
       else if (key === '3' && hasModel) void switchView('3d')
     }
     window.addEventListener('keydown', onKey)
@@ -487,6 +555,7 @@ export default function App() {
 
   // ── Layout ──────────────────────────────────────────────────────────────────
   const storeyName = (guid: string) => storeys.find((s) => s.guid === guid)?.name ?? 'Not in this model'
+  const warnings = warningsFor(equipment, clashing, unlinkedDiffusers(equipment, ducts), storeyName)
   const focusStorey = storeys.find((s) => s.guid === focus)
   const planStorey = view === '3d' ? undefined : focusStorey
   const tooHigh =
@@ -495,7 +564,7 @@ export default function App() {
       : ''
   const hint = placing
     ? planStorey
-      ? `Placing ${placing === 'diffuser' ? 'diffusers' : 'an AHU'}: click to place.${preview === 'clash' ? ' Something is in the way here.' : ''} Esc to stop.${tooHigh}`
+      ? `Placing ${placing === 'diffuser' ? 'diffusers' : placing === 'ahu' ? 'an AHU' : 'obstacles (size in User inputs)'}: click to place.${preview === 'clash' ? ' Something is in the way here: it will show red.' : ''} Esc to stop.${tooHigh}`
       : 'Placing works in the 2D views of a storey. Pick a storey and a side on the right.'
     : tool === 'measure'
       ? planStorey
@@ -504,7 +573,15 @@ export default function App() {
           : 'Measure: click two points. Esc to stop.'
         : 'Measuring works in the 2D views of a storey. Pick a storey and a side on the right.'
     : ducting
-      ? 'Duct tool: drawing duct runs comes in the next step. Esc to stop.'
+      ? view === '3d'
+        ? 'Ducting works in the 2D views (plans and sides). Pick a storey and a side on the right.'
+        : ductState.drawing
+          ? ductState.snap === 'connect'
+            ? 'Click to connect to this duct: that ends the run.'
+            : `Click for each bend; finish on a duct to connect, or double-click / Enter. Ortho (F8) ${ortho ? 'on' : 'off'}. Backspace undoes, Esc stops.`
+          : ductState.snap === 'start'
+            ? 'Click to start a duct run here.'
+            : "Ducting: move onto an AHU's supply spigot (the blue disc) or any duct; a green ring shows where a run can start."
       : null
 
   // Shows or hides a side panel; hidden, it is a strip of its sections' icons.
@@ -550,7 +627,10 @@ export default function App() {
         {panels.leftOpen ? (
           <>
             <div className="side-head">{sideToggle('left')}</div>
-            <SystemStats info={info} equipment={equipment} storey={focusStorey?.name ?? null} />
+            <div className="side-section" style={{ height: panels.statsH }}>
+              <SystemStats info={info} equipment={equipment} storey={focusStorey?.name ?? null} />
+            </div>
+            <RowSplitter height={panels.statsH} grows="above" reset={STATS_H} onHeight={(statsH) => setPanels((p) => ({ ...p, statsH }))} />
             <div className="tabs" role="tablist" aria-label="Model">
               {(['tree', 'layers'] as const).map((t) => (
                 <button key={t} role="tab" aria-selected={panels.leftTab === t} onClick={() => setPanels((p) => ({ ...p, leftTab: t }))}>
@@ -591,14 +671,18 @@ export default function App() {
       <main className="workspace" data-placing={placing ? preview ?? 'none' : undefined} data-measuring={tool === 'measure' || undefined}>
         <div ref={workspace} className="viewport" />
         <Toolbar hasModel={hasModel} busy={busy} onImport={importIfc} onExport={exportIfc} theme={theme} onTheme={toggleTheme} />
-        <ToolPalette tool={tool} disabled={!hasModel} onTool={chooseTool} snap={snap} onSnap={() => setSnap(!snap)} />
+        <ToolPalette tool={tool} disabled={!hasModel} onTool={chooseTool} snap={snap} onSnap={() => setSnap(!snap)} ortho={ortho} onOrtho={() => setOrtho(!ortho)} obstacles={isDevCanvas} />
         <ViewButtons view={view} focus={focus} disabled={!hasModel || busy} onView={switchView} onFit={() => void viewer.current?.fit()} />
         {!hasModel && !busy && (
           <div className="empty">
             <p>Import an IFC model to start.</p>
-            <button className="primary" onClick={fileInputClick}>
-              <ImportIcon /> Import IFC
-            </button>
+            <div className="empty-actions">
+              <button className="primary" onClick={fileInputClick}>
+                <ImportIcon /> Import IFC
+              </button>
+              {/* An empty two-storey building from the server, to try things on. */}
+              <button onClick={() => void devCanvas().then(importIfc, (e: Error) => setStatus({ text: e.message, error: true }))}>Dev canvas</button>
+            </div>
           </div>
         )}
         {(status || hint) && (
@@ -630,10 +714,19 @@ export default function App() {
               storeyName={storeyName}
               onEdit={editEquipment}
               onDelete={deleteEquipment}
+              ducts={ducts}
+              onDeleteDucts={deleteDucts}
             />
+            <RowSplitter height={panels.warningsH} grows="below" reset={WARNINGS_H} onHeight={(warningsH) => setPanels((p) => ({ ...p, warningsH }))} />
+            <div className="side-section" style={{ height: panels.warningsH }}>
+              <WarningsPanel warnings={warnings} onPick={(id) => setSelection({ kind: 'equipment', ids: [id] })} />
+            </div>
           </>
         ) : (
-          rail('right', [['Properties', <InfoIcon />]])
+          rail('right', [
+            ['Properties', <InfoIcon />],
+            [`Warnings${warnings.length ? ` (${warnings.length})` : ''}`, <WarningIcon />],
+          ])
         )}
       </aside>
     </div>

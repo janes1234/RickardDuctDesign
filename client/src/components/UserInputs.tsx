@@ -30,6 +30,14 @@ const GROUPS: { title: string; fields: Field[] }[] = [
       { key: 'ahuHeight', label: 'Height', unit: 'mm', step: 100, min: 100 },
     ],
   },
+  {
+    title: 'Obstacle (dev canvas)',
+    fields: [
+      { key: 'obstacleLength', label: 'Length', unit: 'mm', step: 100, min: 100 },
+      { key: 'obstacleWidth', label: 'Width', unit: 'mm', step: 100, min: 100 },
+      { key: 'obstacleHeight', label: 'Height', unit: 'mm', step: 100, min: 100 },
+    ],
+  },
 ]
 
 export function UserInputs({ open, onOpen, inputs, onChange }: Props) {

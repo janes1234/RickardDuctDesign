@@ -4,7 +4,8 @@
 // own data, which can be edited.
 import { useEffect, useState } from 'react'
 import { getElement } from '../api'
-import type { DuctSize, ElementData, Equipment, GrowResult, Selection, TerminalInfo } from '../types'
+import { flexFor } from '../viewer/equipment'
+import type { Duct, DuctSize, ElementData, Equipment, GrowResult, Selection, TerminalInfo } from '../types'
 
 interface Props {
   selection: Selection
@@ -19,6 +20,8 @@ interface Props {
   storeyName: (guid: string) => string
   onEdit: (id: string, patch: Partial<Equipment>) => void
   onDelete: (id: string | string[]) => void
+  ducts: Duct[]
+  onDeleteDucts: (ids: string[]) => void
 }
 
 function Rows({ rows }: { rows: [string, unknown][] }) {
@@ -130,7 +133,7 @@ function EquipmentProperties({
   return (
     <>
       <div className="props-head">
-        <span className="props-class">{e.kind === 'diffuser' ? 'Diffuser' : 'AHU'}</span>
+        <span className="props-class">{{ diffuser: 'Diffuser', ahu: 'AHU', obstacle: 'Obstacle' }[e.kind]}</span>
         <span className="props-name">{e.name}</span>
       </div>
       <form className="props-form" onSubmit={(ev) => ev.preventDefault()}>
@@ -158,6 +161,34 @@ function EquipmentProperties({
             </span>
           </label>
         )}
+        {e.kind === 'obstacle' &&
+          (
+            [
+              ['Length', 'w'],
+              ['Width', 'd'],
+              ['Height', 'h'],
+            ] as const
+          ).map(([label, k]) => (
+            <label key={k}>
+              {label}
+              <span className="with-unit">
+                <input
+                  key={`${e.id}-${k}-${e.size[k]}`}
+                  className="num"
+                  type="number"
+                  min="10"
+                  step="100"
+                  defaultValue={mm(e.size[k])}
+                  onBlur={(ev) => {
+                    const v = Number(ev.target.value)
+                    if (v >= 10) onEdit(e.id, { size: { ...e.size, [k]: v / 1000 } })
+                  }}
+                  onKeyDown={(ev) => ev.key === 'Enter' && ev.currentTarget.blur()}
+                />
+                mm
+              </span>
+            </label>
+          ))}
       </form>
       <Rows
         rows={[
@@ -175,7 +206,7 @@ function EquipmentProperties({
   )
 }
 
-export function PropertiesPanel({ selection, modelId, equipment, terminals, grown, growing, onGrow, storeyName, onEdit, onDelete }: Props) {
+export function PropertiesPanel({ selection, modelId, equipment, terminals, grown, growing, onGrow, storeyName, onEdit, onDelete, ducts, onDeleteDucts }: Props) {
   const ids = selection?.kind === 'equipment' ? selection.ids : []
   const placed = ids.length === 1 ? equipment.find((e) => e.id === ids[0]) : undefined
   return (
@@ -187,6 +218,10 @@ export function PropertiesPanel({ selection, modelId, equipment, terminals, grow
             {selection.guids.length > 1 && <p className="muted">{selection.guids.length} elements selected. Showing the last one clicked.</p>}
             <IfcProperties modelId={modelId} guid={selection.guids.at(-1)!} terminals={terminals} grown={grown} growing={growing} onGrow={onGrow} />
           </>
+        ) : selection?.kind === 'flex' ? (
+          <FlexProperties diffusers={equipment.filter((e) => selection.ids.includes(e.id))} ducts={ducts} />
+        ) : selection?.kind === 'duct' ? (
+          <DuctProperties runs={ducts.filter((d) => selection.ids.includes(d.id))} storeyName={storeyName} onDelete={onDeleteDucts} />
         ) : placed ? (
           <EquipmentProperties e={placed} storey={storeyName(placed.storeyGuid)} onEdit={onEdit} onDelete={onDelete} />
         ) : ids.length > 1 ? (
@@ -196,6 +231,53 @@ export function PropertiesPanel({ selection, modelId, equipment, terminals, grow
         )}
       </div>
     </section>
+  )
+}
+
+/** Flexible duct, drawn by itself from each diffuser to the nearest duct: what it serves and
+ *  how long it is. It goes when the diffuser or the duct does. */
+function FlexProperties({ diffusers, ducts }: { diffusers: Equipment[]; ducts: Duct[] }) {
+  const flex = diffusers.map((d) => ({ d, f: flexFor(d, ducts) }))
+  const one = flex.length === 1 ? flex[0] : null
+  return (
+    <>
+      <div className="props-head">
+        <span className="props-class">Flexible duct</span>
+        <span className="props-name">{one ? `to ${one.d.name}` : `${flex.length} flex`}</span>
+      </div>
+      <Rows
+        rows={[
+          ['Diameter', 'Ø200 mm (until Design sizes it)'],
+          ['Length (m)', flex.reduce((s, x) => s + (x.f?.length ?? 0), 0).toFixed(2)],
+          ['Straight reach (m)', one?.f ? `${one.f.reach.toFixed(2)} of 1.50 allowed` : null],
+          ['Diffuser airflow (L/s)', one?.d.airflowLps],
+        ]}
+      />
+    </>
+  )
+}
+
+/** Drawn duct runs: where, how long, and Delete. Sizes come with Design. */
+function DuctProperties({ runs, storeyName, onDelete }: { runs: Duct[]; storeyName: Props['storeyName']; onDelete: Props['onDeleteDucts'] }) {
+  const length = runs.reduce((sum, r) => sum + r.points.slice(1).reduce((s, b, i) => s + Math.hypot(b.x - r.points[i].x, b.y - r.points[i].y, b.z - r.points[i].z), 0), 0)
+  return (
+    <>
+      <div className="props-head">
+        <span className="props-class">Duct run</span>
+        <span className="props-name">{runs.length > 1 ? `${runs.length} runs` : 'Not sized yet'}</span>
+      </div>
+      <Rows
+        rows={[
+          ['Storey', runs.length === 1 ? storeyName(runs[0].storeyGuid) : null],
+          ['Straights', runs.reduce((n, r) => n + r.points.length - 1, 0)],
+          ['Length (m)', length.toFixed(2)],
+          ['Centreline level (m)', runs.length === 1 ? runs[0].points[0].z.toFixed(2) : null],
+        ]}
+      />
+      <button className="danger" onClick={() => onDelete(runs.map((r) => r.id))} title="Delete (Del)">
+        Delete
+      </button>
+    </>
   )
 }
 

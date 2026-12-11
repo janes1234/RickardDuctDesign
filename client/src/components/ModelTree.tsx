@@ -28,6 +28,7 @@ interface Props {
 const EQUIPMENT_GROUPS = [
   ['diffuser', 'Diffusers'],
   ['ahu', 'AHUs'],
+  ['obstacle', 'Obstacles'],
 ] as const
 
 /** "IfcBuildingElementProxy" → "Building element proxy". */
@@ -67,6 +68,11 @@ export function ModelTree(props: Props) {
     )
   }, [selectedKey, tree, equipment])
 
+  // Model elements selected together (Shift/Ctrl+click), with what their eyes need.
+  const multi =
+    selection?.kind === 'ifc' && selection.guids.length > 1
+      ? [...tree.values()].flat().flatMap((g) => g.items.filter((i) => selection.guids.includes(i.guid)).map((i) => ({ id: i.localId, ifcClass: g.ifcClass, guid: i.guid })))
+      : null
   const isHidden = (ifcClass: string, id: number) => hiddenClasses.has(ifcClass) || hiddenItems.has(id)
   const eye = (ids: { id: number; ifcClass: string }[], what: string) => {
     const off = ids.filter((x) => isHidden(x.ifcClass, x.id)).length
@@ -214,7 +220,11 @@ export function ModelTree(props: Props) {
                                 selected: selection?.kind === 'ifc' && selection.guids.includes(i.guid),
                                 onClick: () => props.onSelect({ kind: 'ifc', guids: [i.guid] }),
                                 title: `${i.name} (${g.ifcClass})`,
-                                tail: eye([{ id: i.localId, ifcClass: g.ifcClass }], i.name),
+                                // On a row in a multi-selection, the eye hides (or shows) all of it.
+                                tail:
+                                  multi && multi.some((x) => x.guid === i.guid)
+                                    ? eye(multi, `the ${multi.length} selected`)
+                                    : eye([{ id: i.localId, ifcClass: g.ifcClass }], i.name),
                               })}
                             </li>
                           ))}

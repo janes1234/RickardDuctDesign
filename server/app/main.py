@@ -1,6 +1,7 @@
 """Duct Design server: the IFC model, read and written with IfcOpenShell.
 
     POST /api/models                          upload an IFC → id, schema, storeys, layers
+    GET  /api/dev-canvas.ifc                  an empty two-storey building to try things on
     GET  /api/models/{id}/model.ifc           the uploaded model
     GET  /api/models/{id}/elements/{guid}     one element's attributes and property sets
     POST /api/models/{id}/elements/{guid}/grow   a duct made bigger, in memory only (POC)
@@ -18,7 +19,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import ifc, resize, store
+from . import blank, ifc, resize, store
 
 #: Uploads larger than this are refused (whole buildings are usually 10–200 MB).
 MAX_UPLOAD_BYTES = 500 * 1024 * 1024
@@ -38,6 +39,8 @@ class Equipment(BaseModel):
     width: float = Field(gt=0)
     depth: float = Field(gt=0)
     height: float = Field(gt=0)
+    #: Turned about Z, degrees counter-clockwise from above.
+    rot: float = 0
     airflowLps: Optional[float] = None
 
 
@@ -66,6 +69,11 @@ async def upload(file: UploadFile = File(...)):
         return await run_in_threadpool(store.add_model, file.filename or "model.ifc", data)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
+
+
+@app.get("/api/dev-canvas.ifc")
+def dev_canvas():
+    return Response(blank.dev_canvas(), media_type="application/x-step")
 
 
 @app.get("/api/models/{model_id}/model.ifc")

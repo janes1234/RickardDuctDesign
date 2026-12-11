@@ -1,6 +1,7 @@
 """End to end through the HTTP API, on a small two-storey IFC4 model built in code."""
 
 import ifcopenshell
+import ifcopenshell.geom as geom
 import ifcopenshell.api.aggregate
 import ifcopenshell.api.context
 import ifcopenshell.api.geometry
@@ -93,7 +94,7 @@ def test_export_adds_equipment(client, schema):
             {"kind": "diffuser", "name": "D1", "storeyGuid": storey["guid"], "x": 1, "y": 2, "z": 5.5,
              "width": 0.6, "depth": 0.6, "height": 0.3, "airflowLps": 120},
             {"kind": "ahu", "name": "AHU", "storeyGuid": storey["guid"], "x": 4, "y": 2, "z": 3,
-             "width": 2, "depth": 1, "height": 1.2},
+             "width": 2, "depth": 1, "height": 1.2, "rot": 90},
         ]
     }
     r = client.post(f"/api/models/{info['id']}/export", json=body)
@@ -108,6 +109,9 @@ def test_export_adds_equipment(client, schema):
     assert ue.get_psets(d)["DuctDesign"]["AirflowLps"] == 120
     xyz = up.get_local_placement(d.ObjectPlacement)[:3, 3] / 1000  # mm model
     assert np.allclose(xyz, (1, 2, 5.5))
+    (ahu,) = [e for e in f.by_type("IfcProduct") if e.Name == "AHU"]
+    x_axis = up.get_local_placement(ahu.ObjectPlacement)[:3, 0]
+    assert np.allclose(x_axis, (0, 1, 0))  # turned 90°: its +X face (the spigot) looks north
 
 
 def ifc_with_ducts() -> tuple[bytes, dict]:
@@ -185,3 +189,16 @@ def test_ifc2x3_export_leaves_no_owner_settings_behind():
     add_equipment(f, [{"kind": "ahu", "name": "A", "storeyGuid": storey, "x": 0, "y": 0, "z": 0,
                        "width": 1, "depth": 1, "height": 1}])
     assert (owner.get_user, owner.get_application) == before
+
+
+def test_dev_canvas_is_an_empty_building(client):
+    ifc = client.get("/api/dev-canvas.ifc").content
+    info = client.post("/api/models", files={"file": ("Dev canvas.ifc", ifc)}).json()
+    assert [(s["name"], s["elevation"]) for s in info["storeys"]] == [("Ground", 0.0), ("Level 1", 3.5)]
+    assert info["layers"] == [{"ifcClass": "IfcSlab", "count": 2}]
+    f = ifcopenshell.file.from_string(ifc.decode())
+    settings = geom.settings()
+    settings.set("use-world-coords", True)
+    shape = geom.create_shape(settings, f.by_type("IfcSlab")[1])
+    z = np.array(shape.geometry.verts).reshape(-1, 3)[:, 2]
+    assert np.isclose(z.max(), 3.5) and np.isclose(z.min(), 3.3)  # world metres
