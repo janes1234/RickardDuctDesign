@@ -26,6 +26,8 @@ colors:
   stamp-tint: "#DEEBDF"
   ochre: "#7A5400"
   ochre-tint: "#F3E8CC"
+  badge: "#D4A20A"
+  on-badge: "#1E2226"
   # Dark: graphite model space
   dark-primary: "#64A2F2"
   dark-primary-hover: "#86B7F5"
@@ -155,7 +157,7 @@ components:
     textColor: "{colors.ink}"
   tool-button:
     backgroundColor: "{colors.surface}"
-    textColor: "{colors.ink-muted}"
+    textColor: "{colors.icon}"
     rounded: "{rounded.sm}"
     size: 32px
   tool-button-active:
@@ -254,6 +256,49 @@ components:
     textColor: "{colors.ink}"
     height: "{spacing.toolbar}"
     padding: "{spacing.xs}"
+  viewport:
+    backgroundColor: "{colors.canvas}"
+    textColor: "{colors.ink}"
+  count-badge:
+    backgroundColor: "{colors.badge}"
+    textColor: "{colors.on-badge}"
+    typography: "{typography.numeric-sm}"
+    rounded: "{rounded.full}"
+  # Launcher (start screen)
+  drop-zone:
+    backgroundColor: "{colors.primary-tint}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.lg}"
+    padding: 28px
+  action-card:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.lg}"
+    padding: "{spacing.xl}"
+  project-row:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.ink}"
+    typography: "{typography.body}"
+    padding: "{spacing.lg}"
+  status-pill-done:
+    backgroundColor: "{colors.stamp-tint}"
+    textColor: "{colors.stamp}"
+    typography: "{typography.body}"
+    rounded: "{rounded.full}"
+    padding: 4px
+  status-pill-todo:
+    backgroundColor: "{colors.ochre-tint}"
+    textColor: "{colors.ochre}"
+    typography: "{typography.body}"
+    rounded: "{rounded.full}"
+    padding: 4px
+  search-field:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.ink}"
+    typography: "{typography.body}"
+    rounded: "{rounded.sm}"
+    height: 44px
+    padding: "{spacing.md}"
   # Dark theme
   dark-app:
     backgroundColor: "{colors.dark-paper}"
@@ -319,7 +364,8 @@ corners, monospace figures, and one blueprint-blue accent. It is deliberately qu
 drawing and the numbers are the loudest things on screen.
 
 **What it gives up:** softness and first-glance friendliness. There are no illustrations, no
-rounded cards, no gradients, no celebratory motion. A casual visitor may find it austere; an
+rounded cards, no gradients, no celebratory motion. The one exception is the launcher (start screen), which is
+a doorway rather than a workspace: it may use larger type, 10px cards and 44px targets. A casual visitor may find it austere; an
 engineer on their fourth hour should find it calm and fast.
 
 **Speed is a design value, not just an engineering one.** Every rule below is checked against
@@ -404,6 +450,25 @@ panel; the command line and status bar run along the bottom, as in AutoCAD. Pane
 widths so the canvas never reflows while drawing. The sheet editor is full-width and
 left-aligned; nothing is centred for effect.
 
+### Launcher
+
+The start screen covers the whole window (no side panels) with a centred column at most
+1040px wide. Its hierarchy is strict:
+
+1. **Header:** logo tile, "Duct Design", the one-line subtitle; Docs link and the theme toggle
+   on the right.
+2. **One primary action:** the IFC `drop-zone`, two thirds wide. Its "Choose IFC file…" is the
+   screen's only `button-primary`; "Blank building" beside it is secondary.
+3. **Secondary cards:** stacked on the right third, `action-card`: Open project and From a
+   template (disabled with a "Coming soon" tooltip until there are templates).
+4. **Recent projects:** a list, not a grid of thumbnails. A bar with the caps heading, its
+   count `chip`, a `search-field` that filters by name and a sort select (last edited, name),
+   then one `project-row` per project.
+5. **Footer:** version and units on the left; the dev canvas (an unsaved sandbox) and Keyboard
+   shortcuts as links on the right.
+
+Below 820px the drop zone and cards stack into one column.
+
 ## Elevation & Depth
 
 Flat. Depth is shown by tone (paper → surface → sunk) and hairlines, never by shadow on
@@ -421,10 +486,43 @@ Radius is hierarchical and small, because drafting is square:
 - `md` (4px) for containers: panels, dialogs, banners.
 - `lg` (10px) only for what floats over the canvas: the file bar, tool strip, view cube bar,
   status message and the Controls / User inputs panels. Their buttons take 6px to follow it.
+  The launcher's drop zone, cards and recents list take `lg` too, with 6px buttons.
+- The file bar and the view bar are `full` pills, both 48px tall, with round buttons. The view
+  bar's buttons are 40px with 22px icons; each side view's cube fills the face it shows in
+  blueprint blue. The project menu under the file bar is 20px round, its items 12px.
 - `full` only for count chips (×2) and the snap marker's point.
 
 Never mix a rounded container with square children of the same size. Only floating things go
 above 4px.
+
+## Motion
+
+Motion exists to explain a change of state, never to decorate, and never on the path between
+input and result.
+
+- **Never animated:** recalculated numbers, table rows, pan, zoom, drawing, snapping, cursor
+  feedback, selection. These must be instant; a 100ms delay here is felt as lag.
+- **Hover:** 80ms colour change only. **Press:** `scale(0.97)`, 120ms, on mouse/touch
+  presses; tools and tabs switch with no transition at all.
+- **Popovers, menus, tooltips:** 120ms enter (fade + 4px rise), 90ms exit (fade). Tooltips
+  appear after 400ms, then instantly for neighbours.
+- **Dialogs:** 150ms enter (fade + scale from 0.98, centred), 90ms exit.
+- **Plan arrival:** the plan fades in over 150ms when it loads while the tab is open; a plan
+  already in memory appears with no fade. Import shows a 2px accent bar, only after 150ms.
+- **Drop target:** dashed accent outline fades in over 120ms while a file is dragged over.
+- **Tool strip docking:** the strip is dragged by its grip, with no preview. Let go, it glides to
+  the nearest of twelve spots (three per edge, beside the other bars; upright on the sides, flat
+  on top and bottom): each tool slides to its new place while the strip's outline reshapes from
+  the old shape to the new, 320ms on the in-out curve. Nothing fades or jumps; everything stays
+  fully visible. Arrow keys on the grip step through the spots the same way.
+- **Easing:** one strong ease-out, `cubic-bezier(0.23, 1, 0.32, 1)`, for enters *and*
+  exits; exits are faster, never `ease-in`. `linear` only for the progress bar. No springs
+  or bounce.
+- Only `opacity` and `transform` are animated. One exception: the floating Controls and User
+  inputs panels grow from their pill into the panel (width and height, 200ms open, 120ms close),
+  so their text never stretches; they are small and float over the canvas, so this is cheap.
+- `prefers-reduced-motion` removes movement (the progress bar stops sweeping) and keeps short
+  fades, which aid comprehension.
 
 ## Components
 
@@ -450,30 +548,32 @@ above 4px.
 - **Banners** sit above the table: `banner-error` for failed checks, `banner-ok` when all
   pass, `banner-warning` for notes.
 - **Chips** show counts (×2) in mono on sunk.
-
-## Motion
-
-Motion exists to explain a change of state, never to decorate, and never on the path between
-input and result.
-
-- **Never animated:** recalculated numbers, table rows, pan, zoom, drawing, snapping, cursor
-  feedback, selection. These must be instant; a 100ms delay here is felt as lag.
-- **Hover:** 80ms colour change only. **Press:** `scale(0.97)`, 120ms, on mouse/touch
-  presses; tools and tabs switch with no transition at all.
-- **Popovers, menus, tooltips:** 120ms enter (fade + 4px rise), 90ms exit (fade). Tooltips
-  appear after 400ms, then instantly for neighbours.
-- **Dialogs:** 150ms enter (fade + scale from 0.98, centred), 90ms exit.
-- **Plan arrival:** the plan fades in over 150ms when it loads while the tab is open; a plan
-  already in memory appears with no fade. Import shows a 2px accent bar, only after 150ms.
-- **Drop target:** dashed accent outline fades in over 120ms while a file is dragged over.
-- **Easing:** one strong ease-out, `cubic-bezier(0.23, 1, 0.32, 1)`, for enters *and*
-  exits; exits are faster, never `ease-in`. `linear` only for the progress bar. No springs
-  or bounce.
-- Only `opacity` and `transform` are animated. One exception: the floating Controls and User
-  inputs panels grow from their pill into the panel (width and height, 200ms open, 120ms close),
-  so their text never stretches; they are small and float over the canvas, so this is cheap.
-- `prefers-reduced-motion` removes movement (the progress bar stops sweeping) and keeps short
-  fades, which aid comprehension.
+- **File bar.** Back arrow (to the projects), the project pill, a hairline, Export (primary)
+  and the theme toggle. The pill is fully rounded on sunk: the name, and under it a dot and the
+  save state: stamp green "Saved 1 min ago", ochre bold "Unsaved changes" (the last save is in
+  its tooltip), grey "Sandbox: not saved" on the dev canvas. It opens the project menu: Rename
+  (edits the name in place; Enter keeps, Esc cancels), Save (Ctrl S), Save a copy… (Ctrl ⇧ S),
+  then Close project. Shortcuts sit right-aligned in muted mono.
+- **Count badge.** On a collapsed panel's icon when something inside needs a look (warnings):
+  a small fully rounded `count-badge` on the icon's top left, warning yellow (`badge`, the same
+  in both themes and the same as the Warnings panel's triangles) with the count in mono
+  graphite, ringed in the page colour. `badge` is for warnings only.
+- **Drop zone.** A dashed accent outline on primary tint, with an upload icon and a heading.
+  While a file is dragged over, the outline turns solid and the tint deepens. A file of the
+  wrong type is refused with an inline redline message naming the file; it never fails silently.
+- **Status pill.** A fully rounded pill that says what is done and what is left on a project:
+  `status-pill-done` (stamp green, starts with ✓, e.g. "✓ 4 diffusers") or `status-pill-todo`
+  (ochre, no ✓, says what to do, e.g. "Place AHU"). The two differ in lightness and by the ✓
+  as well as by hue, so they read without colour. Pills come only from the project's own data.
+- **Project row.** Plan thumbnail, name with a mono source tag (IFC / Blank), then "Edited
+  <relative time> · <file name>" in ink-muted; the status pills; one button, "Continue setup"
+  while any pill is to do, else "Open"; and a ⋯ menu ("More actions") for the rest, such as
+  Remove from recents. Browsers do not give a file's folder, so the row shows the file name.
+- **Search field.** 44px, a search icon inside on the left, hairline border turning accent on
+  focus. It filters as you type; with no match it says so in the list's place.
+- **Shortcuts.** The launcher listens for Ctrl+N (new project) and Ctrl+O (open a .rdd) only
+  while it is shown; Ctrl+S / Ctrl+Shift+S save once a project is open. Browsers keep Ctrl+N for
+  a new window except in an installed app window, so New project is always one click as well.
 
 ## Do's and Don'ts
 
@@ -484,11 +584,13 @@ input and result.
   below it in `unit` style.
 - **Don't** use a third font weight, italics for emphasis, or type below 11px.
 - **Do** show failures with redline *and* bold *and* a message; never with colour alone.
-- **Don't** use stamp green for anything except a value meeting its target.
+- **Don't** use stamp green for anything except a value meeting its target (a done status
+  pill counts: the step has met its target).
 - **Do** give every drawing tool a single-key shortcut and show it in the tooltip; Esc always
   cancels to Select; Enter always commits.
 - **Don't** animate anything the user is waiting on: results, pan, zoom, drawing, snapping.
-- **Don't** put shadows on in-page elements or round anything beyond 4px.
+- **Don't** put shadows on in-page elements or round anything beyond 4px, except what floats
+  and the launcher's cards (`lg`).
 - **Do** keep panels at fixed widths so the canvas never reflows mid-task.
 - **Don't** use pure white (#FFFFFF) or pure black (#000000) as a surface or text colour;
   white is reserved for text on the light accent only.

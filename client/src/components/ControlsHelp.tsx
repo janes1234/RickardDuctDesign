@@ -7,7 +7,7 @@ interface Props {
   onOpen: (open: boolean) => void
 }
 
-const ROWS: [string, string][] = [
+export const ROWS: [string, string][] = [
   ['Left drag', '3D: orbit · 2D: pan'],
   ['Right drag', 'Pan'],
   ['Wheel', 'Zoom'],
@@ -28,7 +28,8 @@ const ROWS: [string, string][] = [
   ['F', 'Zoom to fit'],
   ['H', 'Hide the selected model elements'],
   ['3', '3D view'],
-  ['Ctrl+O', 'Import IFC'],
+  ['Ctrl+S', 'Save the project'],
+  ['Ctrl+Shift+S', 'Save as a new file'],
 ]
 
 export function ControlsHelp({ open, onOpen }: Props) {

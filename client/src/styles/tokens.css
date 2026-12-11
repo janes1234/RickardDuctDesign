@@ -65,6 +65,9 @@
   --ochre: #7a5400;
   --ochre-tint: #f3e8cc;
   --scrim: rgb(30 34 38 / 0.35);
+  /* Warnings: the triangles in the Warnings panel and the count badge on its collapsed icon. */
+  --badge: #d4a20a;
+  --on-badge: #1e2226;
   /* Brand mark (logo) only; never for UI. */
   --brand: #4b3fd8;
 }

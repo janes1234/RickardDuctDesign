@@ -2,10 +2,10 @@
 // workspace in the middle (with the controls help and user inputs floating in it);
 // view buttons and properties on the right. State lives here; the 3D/2D work is in
 // viewer/Viewer.ts.
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type * as THREE from 'three'
 import { devCanvas, exportModel, growDuct, uploadModel } from './api'
-import { ImportIcon, InfoIcon, WarningIcon, LayersIcon, PanelIcon, StatsIcon, TreeIcon } from './components/Icons'
+import { InfoIcon, WarningIcon, LayersIcon, PanelIcon, StatsIcon, TreeIcon } from './components/Icons'
 import { ModelTree, type TreeGroup } from './components/ModelTree'
 import { ControlsHelp } from './components/ControlsHelp'
 import { LayersPanel } from './components/LayersPanel'
@@ -13,6 +13,8 @@ import { PropertiesPanel } from './components/PropertiesPanel'
 import { SystemStats } from './components/SystemStats'
 import { RowSplitter, Splitter } from './components/Splitter'
 import { Toolbar } from './components/Toolbar'
+import { StartScreen } from './components/StartScreen'
+import { canSaveFiles, getIfc, pickProjectFile, putIfc, putProject, recentProjects, saveToFile, unpack, type ProjectMeta } from './project'
 import { ToolPalette, type Tool } from './components/ToolPalette'
 import type { Measure } from './viewer/Viewer'
 import { UserInputs } from './components/UserInputs'
@@ -35,18 +37,18 @@ import { THEME_KEY } from './viewer/theme'
 import { HIDDEN_BY_DEFAULT, Viewer, type PlaceSpec } from './viewer/Viewer'
 import './App.css'
 
-const EQUIPMENT_KEY = 'duct-design:equipment'
-const DUCTS_KEY = 'duct-design:ducts'
 /** Side panel sections' starting heights (px): System stats on the left, Warnings on the right. */
 const STATS_H = 150
 const WARNINGS_H = 180
 const ORTHO_KEY = 'duct-design:ortho'
-const INPUTS_KEY = 'duct-design:inputs'
 const PANELS_KEY = 'duct-design:panels'
 
 /** How far (m, east) a paste or duplicate lands from the original. */
 const SNAP_KEY = 'duct-design:snap'
 const PASTE_STEP = 1 // m between a group and its copy
+
+// Before projects the design lived here; now it lives in a project (project.ts).
+for (const k of ['equipment', 'ducts', 'inputs']) localStorage.removeItem(`duct-design:${k}`)
 
 /** "D7" after the highest D number in use, so names stay unique after deletes. */
 function nextName(kind: EquipmentKind, list: Equipment[]) {
@@ -111,11 +113,10 @@ export default function App() {
   const [storeys, setStoreys] = useState<{ guid: string; name: string; height: number; counts: Record<string, number> }[]>([])
   /** The storey every view is limited to: set by opening its plan. null: the whole building. */
   const [focus, setFocus] = useState<string | null>(null)
-  const [equipment, setEquipment] = useState<Equipment[]>(() => {
-    const saved = load<{ list: Equipment[] }>(EQUIPMENT_KEY, { list: [] })
-    return Array.isArray(saved.list) ? saved.list : []
-  })
-  const [inputs, setInputs] = useState<Inputs>(() => load(INPUTS_KEY, DEFAULT_INPUTS))
+  const [equipment, setEquipment] = useState<Equipment[]>([])
+  const [inputs, setInputs] = useState<Inputs>(DEFAULT_INPUTS)
+  /** The open project; null on the start screen and on the dev canvas (not saved). */
+  const [project, setProject] = useState<ProjectMeta | null>(null)
   const [selection, setSelection] = useState<Selection>(null)
   const [tool, setTool] = useState<Tool>('select')
   // The tool, as the viewer sees it: placing equipment or not.
@@ -124,10 +125,11 @@ export default function App() {
   const placing: EquipmentKind | null = tool === 'diffuser' || tool === 'ahu' || tool === 'obstacle' ? tool : null
   const ducting = tool === 'duct'
   /** Duct runs drawn by the user: client side only until Design sizes them. */
-  const [ducts, setDucts] = useState<Duct[]>(() => {
-    const saved = load<{ list: Duct[] }>(DUCTS_KEY, { list: [] })
-    return Array.isArray(saved.list) ? saved.list : []
-  })
+  const [ducts, setDucts] = useState<Duct[]>([])
+  // Same key order as project.ts writes, so an unchanged design compares equal.
+  const designJson = useMemo(() => JSON.stringify({ equipment, ducts, inputs }), [equipment, ducts, inputs])
+  /** Changes not yet saved to the project's .rdd file. */
+  const dirty = !!project && designJson !== project.savedDesign
   /** Placed items that clash, as the viewer last worked out. */
   const [clashing, setClashing] = useState<string[]>([])
   const [ductState, setDuctState] = useState<{ drawing: boolean; snap: 'start' | 'connect' | null }>({ drawing: false, snap: null })
@@ -216,12 +218,10 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    localStorage.setItem(EQUIPMENT_KEY, JSON.stringify({ list: equipment }))
     if (hasModel) viewer.current?.setEquipment(equipment)
   }, [equipment, hasModel, info])
 
   useEffect(() => {
-    localStorage.setItem(DUCTS_KEY, JSON.stringify({ list: ducts }))
     if (hasModel) viewer.current?.setDucts(ducts)
   }, [ducts, hasModel, info])
 
@@ -229,9 +229,32 @@ export default function App() {
     localStorage.setItem(PANELS_KEY, JSON.stringify(panels))
   }, [panels])
 
+  // Autosave to the browser a second after the last change, to pick up where the user left off.
+  const latestProject = useRef(project)
   useEffect(() => {
-    localStorage.setItem(INPUTS_KEY, JSON.stringify(inputs))
-  }, [inputs])
+    latestProject.current = project
+  }, [project])
+  const autosave = useCallback(() => {
+    const p = latestProject.current
+    if (!p) return Promise.resolve()
+    return putProject({ ...p, design: JSON.parse(designJson), modified: Date.now() }).catch((e: Error) =>
+      setStatus({ text: `Could not keep the project in this browser: ${e.message}`, error: true }),
+    )
+  }, [designJson])
+  useEffect(() => {
+    if (!hasModel) return
+    const t = setTimeout(() => void autosave(), 1000)
+    return () => clearTimeout(t)
+  }, [autosave, hasModel])
+
+  useEffect(() => {
+    document.title = project ? `${project.name}${dirty ? ' ●' : ''} – Duct Design` : 'Duct Design'
+    if (!dirty) return
+    // The browser copy is kept, but the .rdd file is the real record: warn before leaving.
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault()
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [project, dirty])
 
   useEffect(() => {
     viewer.current?.setPlacing(placing ? placeSpec(placing, inputs) : null)
@@ -335,6 +358,81 @@ export default function App() {
     },
     [busy],
   )
+
+  // ── Projects ────────────────────────────────────────────────────────────────
+  /** Puts a project's design in place and loads its IFC. `fromFile`: it matches its .rdd. */
+  const startProject = async (p: ProjectMeta, ifc: Blob, fromFile = false) => {
+    const design = { equipment: p.design.equipment, ducts: p.design.ducts, inputs: { ...DEFAULT_INPUTS, ...p.design.inputs } }
+    const started = fromFile ? { ...p, design, savedDesign: JSON.stringify(design), savedAt: p.modified } : { ...p, design }
+    setEquipment(design.equipment)
+    setDucts(design.ducts)
+    setInputs(design.inputs)
+    setProject(started)
+    if (fromFile) await putProject(started)
+    await importIfc(new File([ifc], p.ifcName))
+  }
+
+  const fail = (what: string) => (e: Error) => setStatus({ text: `${what}: ${e.message}`, error: true })
+  // AbortError: the user cancelled the file dialog.
+  const openFailed = (e: Error) => e.name !== 'AbortError' && fail('Could not open the project')(e)
+
+  const newProject = async (name: string, ifc: File | 'blank') => {
+    const file = ifc === 'blank' ? await devCanvas() : ifc
+    const now = Date.now()
+    const p: ProjectMeta = { id: crypto.randomUUID(), name, ifcName: file.name, created: now, modified: now, design: { equipment: [], ducts: [], inputs: DEFAULT_INPUTS } }
+    await putIfc(p.id, file)
+    await putProject(p)
+    await startProject(p, file)
+  }
+
+  const continueProject = async (p: ProjectMeta) => {
+    const ifc = await getIfc(p.id)
+    if (!ifc) throw new Error('its model is missing from this browser. Open its .rdd file instead.')
+    await startProject(p, ifc)
+  }
+
+  const openProjectFile = async () => {
+    const { file, handle } = await pickProjectFile()
+    const { meta, ifc } = await unpack(file)
+    // The same file opened before: reuse its browser copy rather than list it twice.
+    let id: string = crypto.randomUUID()
+    for (const r of await recentProjects()) if (await r.handle?.isSameEntry(handle)) id = r.id
+    await putIfc(id, ifc)
+    await startProject({ ...meta, id, handle }, ifc, true)
+  }
+
+  const saveProject = async (as: boolean) => {
+    const p = latestProject.current
+    if (!p || !canSaveFiles || busy) return
+    setBusy(true)
+    setStatus({ text: 'Saving…' })
+    try {
+      const ifc = await getIfc(p.id)
+      if (!ifc) throw new Error('the model is missing from this browser')
+      const now = { ...p, design: JSON.parse(designJson), modified: Date.now() }
+      const handle = await saveToFile(now, ifc, as)
+      const saved = { ...now, handle, savedDesign: designJson, savedAt: Date.now() }
+      await putProject(saved)
+      setProject(saved)
+      setStatus({ text: `Saved ${handle.name}` })
+      setTimeout(() => setStatus((s) => (s?.text === `Saved ${handle.name}` ? null : s)), 2000)
+    } catch (e) {
+      // AbortError: the user cancelled the file dialog.
+      setStatus((e as Error).name === 'AbortError' ? null : { text: `Could not save: ${(e as Error).message}`, error: true })
+    }
+    setBusy(false)
+  }
+
+  const renameProject = (name: string) => {
+    const p = latestProject.current
+    if (!p || p.name === name) return
+    const next = { ...p, name }
+    setProject(next)
+    void putProject(next).catch(fail('Could not rename the project'))
+  }
+
+  // shortcut: a reload clears the viewer and all model state; add a Viewer.unload if reloads get slow.
+  const closeProject = () => void autosave().then(() => location.reload())
 
   const exportIfc = useCallback(async () => {
     if (!info) return
@@ -489,14 +587,13 @@ export default function App() {
   }, [])
 
   // ── Keyboard ────────────────────────────────────────────────────────────────
-  const fileInputClick = () => document.querySelector<HTMLInputElement>('.toolbar input[type=file]')?.click()
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const key = e.key.toLowerCase()
       const mod = e.ctrlKey || e.metaKey
-      if (mod && key === 'o') {
-        e.preventDefault()
-        return fileInputClick()
+      if (mod && key === 's') {
+        e.preventDefault() // the browser's save page
+        return void saveProject(e.shiftKey)
       }
       const t = e.target as HTMLElement
       if (t.closest('input, select, textarea')) return
@@ -595,10 +692,11 @@ export default function App() {
       </button>
     )
   }
-  const rail = (side: 'left' | 'right', items: [string, React.JSX.Element, (() => void)?][]) => (
+  /** The last of an item, if not 0, shows as a count badge: there is something to look at in there. */
+  const rail = (side: 'left' | 'right', items: [string, React.JSX.Element, (() => void)?, number?][]) => (
     <div className="rail">
       {sideToggle(side)}
-      {items.map(([title, icon, then]) => (
+      {items.map(([title, icon, then, count]) => (
         <button
           key={title}
           className="icon tool"
@@ -610,6 +708,11 @@ export default function App() {
           }}
         >
           {icon}
+          {!!count && (
+            <span className="badge" aria-hidden>
+              {count > 99 ? '99+' : count}
+            </span>
+          )}
         </button>
       ))}
     </div>
@@ -670,20 +773,29 @@ export default function App() {
       </aside>
       <main className="workspace" data-placing={placing ? preview ?? 'none' : undefined} data-measuring={tool === 'measure' || undefined}>
         <div ref={workspace} className="viewport" />
-        <Toolbar hasModel={hasModel} busy={busy} onImport={importIfc} onExport={exportIfc} theme={theme} onTheme={toggleTheme} />
+        <Toolbar
+          hasModel={hasModel}
+          busy={busy}
+          title={project?.name ?? (isDevCanvas ? 'Dev canvas' : 'Duct Design')}
+          project={project && { dirty, savedAt: project.savedAt }}
+          onSave={(as) => void saveProject(as)}
+          onBack={closeProject}
+          onRename={renameProject}
+          onExport={exportIfc}
+          theme={theme}
+          onTheme={toggleTheme}
+        />
         <ToolPalette tool={tool} disabled={!hasModel} onTool={chooseTool} snap={snap} onSnap={() => setSnap(!snap)} ortho={ortho} onOrtho={() => setOrtho(!ortho)} obstacles={isDevCanvas} />
         <ViewButtons view={view} focus={focus} disabled={!hasModel || busy} onView={switchView} onFit={() => void viewer.current?.fit()} />
         {!hasModel && !busy && (
-          <div className="empty">
-            <p>Import an IFC model to start.</p>
-            <div className="empty-actions">
-              <button className="primary" onClick={fileInputClick}>
-                <ImportIcon /> Import IFC
-              </button>
-              {/* An empty two-storey building from the server, to try things on. */}
-              <button onClick={() => void devCanvas().then(importIfc, (e: Error) => setStatus({ text: e.message, error: true }))}>Dev canvas</button>
-            </div>
-          </div>
+          <StartScreen
+            onNew={(name, ifc) => void newProject(name, ifc).catch(fail('Could not start the project'))}
+            onOpenFile={() => void openProjectFile().catch(openFailed)}
+            onContinue={(p) => void continueProject(p).catch(fail(`Could not open ${p.name}`))}
+            onDevCanvas={() => void devCanvas().then(importIfc, fail('Could not open the dev canvas'))}
+            theme={theme}
+            onTheme={toggleTheme}
+          />
         )}
         {(status || hint) && (
           <div className={`status${status?.error ? ' error' : ''}`} role="status">
@@ -725,7 +837,7 @@ export default function App() {
         ) : (
           rail('right', [
             ['Properties', <InfoIcon />],
-            [`Warnings${warnings.length ? ` (${warnings.length})` : ''}`, <WarningIcon />],
+            [`Warnings${warnings.length ? ` (${warnings.length})` : ''}`, <WarningIcon />, undefined, warnings.length],
           ])
         )}
       </aside>

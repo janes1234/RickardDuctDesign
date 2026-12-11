@@ -43,11 +43,132 @@ html.resizing .app {
   left: var(--s3);
   gap: var(--s2);
   padding-left: var(--s3);
+  padding-right: var(--s2);
 }
 
-.toolbar-title {
-  font-weight: 600;
+/* The project pill: name and save state; opens the project menu. */
+.toolbar .project-pill {
+  height: 40px;
+  padding: 0 var(--s2) 0 var(--s3);
+  gap: var(--s2);
+  border: 0;
+  border-radius: 999px;
+  background: var(--sunk);
+  font-weight: 400;
+  text-align: left;
+}
+
+.project-pill-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+  max-width: 220px;
+}
+
+.project-pill strong,
+.toolbar-name {
   font-size: 14px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.toolbar-name {
+  padding: 0 var(--s2);
+}
+
+.toolbar .project-pill > svg {
+  transform: rotate(180deg);
+}
+
+/* A dot and the words: green saved, ochre unsaved, grey sandbox. */
+.project-state {
+  font-size: 12px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.project-state::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: var(--rule);
+  vertical-align: 0;
+}
+
+.project-state[data-state='saved'] {
+  color: var(--stamp);
+}
+
+.project-state[data-state='saved']::before {
+  background: var(--stamp);
+}
+
+.project-state[data-state='dirty'] {
+  color: var(--ochre);
+  font-weight: 600;
+}
+
+.project-state[data-state='dirty']::before {
+  background: var(--ochre);
+}
+
+.toolbar-rename {
+  height: 40px;
+  width: 220px;
+  padding: 0 var(--s3);
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--surface);
+  font-weight: 600;
+}
+
+.toolbar-sep {
+  width: 1px;
+  align-self: stretch;
+  margin: var(--s1) 2px;
+  background: var(--hairline);
+}
+
+.menu.project-menu {
+  min-width: 240px;
+  box-sizing: border-box;
+  padding: var(--s2);
+  border-radius: 20px;
+}
+
+.menu.project-menu button {
+  height: 36px;
+  font-size: 14px;
+  justify-content: space-between;
+  border-radius: 12px;
+}
+
+.project-menu kbd {
+  border: 0;
+  background: none;
+  color: var(--ink-muted);
+}
+
+.project-menu hr {
+  margin: var(--s1) 0;
+  border: 0;
+  border-top: 1px solid var(--hairline);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .toolbar .project-pill:hover:not(:disabled),
+  .menu button:hover:not(:disabled) {
+    background: var(--sunk);
+  }
+
+  .toolbar .project-pill:hover:not(:disabled) {
+    background: var(--hairline);
+  }
 }
 
 .toolbar-group {
@@ -56,14 +177,112 @@ html.resizing .app {
 }
 
 .palette {
-  top: calc(var(--s3) + 52px);
+  /* Placed by ToolPalette in one of the slots of paletteSlots.ts; this is before it measures. */
+  top: 30%;
   left: var(--s3);
   flex-direction: column;
+}
+
+/* Lying flat along the top or bottom edge. */
+.palette[data-edge='top'],
+.palette[data-edge='bottom'] {
+  flex-direction: row;
+}
+
+.palette-grip {
+  height: 20px;
+  border-color: transparent;
+  background: transparent;
+  cursor: grab;
+  touch-action: none;
+}
+
+.palette-grip:active {
+  cursor: grabbing;
+}
+
+.palette[data-edge='top'] .palette-grip,
+.palette[data-edge='bottom'] .palette-grip {
+  width: 20px;
+  height: 28px;
+}
+
+/* Docking glide (ToolPalette's glide): the strip's own box is hidden while a stand-in box
+   reshapes from the old outline to the new one and the tools slide to their places. */
+.palette-box {
+  position: absolute;
+  z-index: 3;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-float);
+  pointer-events: none;
+}
+
+.palette.gliding {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.palette.gliding hr,
+.palette.gliding .names-toggle {
+  visibility: hidden;
+}
+
+.palette-grip {
+  height: 20px;
+  border-color: transparent;
+  background: transparent;
+  cursor: grab;
+  touch-action: none;
+}
+
+.palette-grip:active {
+  cursor: grabbing;
+}
+
+.palette[data-edge='top'] .palette-grip,
+.palette[data-edge='bottom'] .palette-grip {
+  width: 20px;
+  height: 28px;
 }
 
 .viewbar {
   top: var(--s3);
   right: var(--s3);
+}
+
+/* The file bar and the view bar: the same 48px height, fully rounded. */
+.toolbar,
+.viewbar {
+  min-height: 48px;
+  border-radius: 999px;
+}
+
+.toolbar button,
+.viewbar button {
+  border-radius: 999px;
+}
+
+.viewbar {
+  padding: 3px var(--s2);
+}
+
+.viewbar button.icon {
+  width: 40px;
+  height: 40px;
+}
+
+.viewbar svg {
+  width: 22px;
+  height: 22px;
+}
+
+/* Back: a bare arrow, no box. */
+.toolbar .toolbar-back {
+  border-color: transparent;
+  background: transparent;
 }
 
 .palette hr,
@@ -75,7 +294,8 @@ html.resizing .app {
   width: 1px;
 }
 
-.palette hr {
+.palette[data-edge='left'] hr,
+.palette[data-edge='right'] hr {
   width: auto;
   height: 1px;
 }
@@ -137,6 +357,30 @@ html.resizing .app {
 
 .rail .side-toggle {
   margin-bottom: var(--s2);
+}
+
+/* A count on a collapsed panel's icon: something in there needs a look. */
+.rail button.tool {
+  position: relative;
+}
+
+.badge {
+  position: absolute;
+  top: -3px;
+  left: -5px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--badge);
+  color: var(--on-badge);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+  box-shadow: 0 0 0 2px var(--paper);
+  pointer-events: none;
 }
 
 button[aria-pressed='true'] {
@@ -436,29 +680,589 @@ input.num {
   cursor: not-allowed;
 }
 
-.empty {
-  position: absolute;
+/* ── Launcher: the start screen over the whole window ──────────────────────── */
+/* Hierarchy: one primary action (the IFC drop zone), two secondary cards, then the list.
+   Containers take the floating radius (lg) and buttons 6px, as on the floating bars. */
+.start {
+  /* The whole window: side panels mean nothing before a model is open. */
+  position: fixed;
   inset: 0;
+  z-index: 10;
+  overflow: auto;
+  background: var(--paper);
+  font-size: 14px;
+  animation: start-in var(--t-dialog) var(--ease-out);
+}
+
+@keyframes start-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.start-inner {
+  max-width: 1040px;
+  min-height: 100%;
+  margin: 0 auto;
+  padding: 56px var(--s6) var(--s4);
   display: flex;
   flex-direction: column;
+  gap: 32px;
+}
+
+.start button,
+.start select {
+  min-height: 44px;
+  border-radius: 6px;
+  font-size: 14px;
+}
+
+.start button.link {
+  min-height: 44px;
+}
+
+.start-head {
+  display: flex;
   align-items: center;
-  justify-content: center;
-  gap: var(--s3);
+  gap: var(--s4);
+}
+
+.start-head h1 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+}
+
+.start-head p {
+  margin: 2px 0 0;
   color: var(--ink-muted);
+  font-size: 15px;
+}
+
+.start-logo {
+  flex: none;
+}
+
+.start-docs {
+  margin-left: auto;
+  min-height: 44px;
+  padding: 0 var(--s3);
+  display: inline-flex;
+  align-items: center;
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+  border-radius: 6px;
+}
+
+.start-docs:hover {
+  text-decoration: underline;
+}
+
+.start .start-theme {
+  width: 44px;
+  padding: 0;
+}
+
+.start-actions {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: var(--s4);
+}
+
+/* The primary action: a dashed drop zone on the accent tint. */
+.drop {
+  padding: 28px 32px;
+  border: 1.5px dashed color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: var(--r-lg);
+  background: var(--accent-tint);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  transition:
+    border-color var(--t-pop) var(--ease-out),
+    background-color var(--t-pop) var(--ease-out);
+}
+
+.drop[data-hot] {
+  border-color: var(--accent);
+  border-style: solid;
+  background: color-mix(in srgb, var(--accent) 22%, var(--accent-tint));
+}
+
+.drop h2 {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.drop h2 svg {
+  width: 26px;
+  height: 26px;
+  color: var(--accent);
+}
+
+.drop p {
+  margin: 0;
+  font-size: 15px;
+}
+
+.drop-buttons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s3);
+  margin-top: var(--s2);
+}
+
+.drop-buttons button {
+  padding: 0 var(--s4);
+  font-size: 15px;
+}
+
+.drop-buttons kbd,
+.action-card kbd {
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+.drop-error {
+  color: var(--redline);
+  font-weight: 600;
+}
+
+.start-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+}
+
+.start .action-card {
+  flex: 1;
+  height: auto;
+  padding: var(--s4) var(--s6);
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: var(--s4);
+  row-gap: 2px;
+  align-content: center;
+  justify-content: stretch;
+  text-align: left;
+  font-weight: 400;
+  color: var(--ink-muted);
+  border-color: var(--hairline);
+  border-radius: var(--r-lg);
+}
+
+.action-card svg {
+  grid-row: span 2;
+  width: 22px;
+  height: 22px;
+}
+
+.action-card strong {
+  color: var(--ink);
+  font-size: 16px;
+}
+
+.action-card[aria-disabled='true'] {
+  cursor: not-allowed;
+}
+
+.action-card[aria-disabled='true'] > * {
+  opacity: 0.55;
+}
+
+/* ── Recent projects ── */
+.recent-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  margin-bottom: var(--s3);
+}
+
+.recent-bar h2 {
+  margin: 0 auto 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--ink-muted);
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+}
+
+.chip {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0;
+  padding: 2px 8px;
+  border-radius: var(--r-md);
+  background: var(--sunk);
+  color: var(--ink-muted);
+}
+
+.search {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.search svg {
+  position: absolute;
+  left: var(--s3);
+  color: var(--icon);
   pointer-events: none;
 }
 
-.empty button {
-  pointer-events: auto;
+.search input {
+  width: 280px;
+  height: 44px;
+  padding: 0 var(--s3) 0 36px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: 14px;
 }
 
-.empty-actions {
+.search input:focus {
+  border-color: var(--accent);
+}
+
+.start select {
+  padding: 0 var(--s3);
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.recent-none {
+  margin: 0;
+  padding: var(--s6);
+  border: 1px dashed var(--rule);
+  border-radius: var(--r-lg);
+  text-align: center;
+  color: var(--ink-muted);
+}
+
+.rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto auto;
+  align-items: center;
+  gap: var(--s4);
+  padding: var(--s4) var(--s6);
+}
+
+.row + .row {
+  border-top: 1px solid var(--hairline);
+}
+
+.thumb {
+  display: block;
+  border-radius: 6px;
+  background: var(--accent-tint);
+  color: color-mix(in srgb, var(--accent) 55%, var(--ink-muted));
+}
+
+.row-text {
+  min-width: 0;
   display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.row-name {
+  display: flex;
+  align-items: center;
   gap: var(--s2);
+  min-width: 0;
+}
+
+.row-name strong {
+  font-size: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 0 6px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  color: var(--ink);
+}
+
+.row-meta {
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Status pills: done = stamp green with a ✓, to do = ochre without one. Lightness and the ✓
+   tell them apart as well as hue. */
+.pills {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--s2);
+}
+
+.pill {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 13px;
+  white-space: nowrap;
+  background: var(--ochre-tint);
+  color: var(--ochre);
+}
+
+.pill[data-done] {
+  background: var(--stamp-tint);
+  color: var(--stamp);
+}
+
+.start .row-open {
+  padding: 0 var(--s4);
+  font-weight: 400;
+  font-size: 15px;
+}
+
+.start .row-more {
+  width: 44px;
+  padding: 0;
+  border-color: transparent;
+  background: none;
+}
+
+.menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: var(--s1);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-float);
+}
+
+.menu button {
+  width: 100%;
+  justify-content: flex-start;
+  border: 0;
+  background: none;
+  font-weight: 400;
+}
+
+.start-foot {
+  margin-top: auto;
+  padding-top: var(--s4);
+  border-top: 1px solid var(--hairline);
+  display: flex;
+  align-items: center;
+  gap: var(--s4);
+  color: var(--ink-muted);
+}
+
+.start-foot span {
+  margin-right: auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.start-foot button.link {
+  font-weight: 400;
+  color: var(--accent);
+}
+
+@media (max-width: 820px) {
+  .start-actions {
+    grid-template-columns: 1fr;
+  }
+
+  .recent-bar {
+    flex-wrap: wrap;
+  }
+
+  .search input {
+    width: 100%;
+  }
+
+  .row {
+    grid-template-columns: auto 1fr auto;
+  }
+
+  .pills {
+    grid-column: 2 / -1;
+    justify-content: flex-start;
+  }
+}
+
+.keys .help {
+  font-size: 13px;
+}
+
+.keys form {
+  max-height: 80vh;
+  overflow: auto;
+}
+
+/* ── New project dialog ───────────────────────────────────────────────────── */
+.new-project {
+  width: 440px;
+  padding: 0;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-float);
+}
+
+.new-project[open] {
+  animation: dialog-in var(--t-dialog) var(--ease-out);
+}
+
+.new-project::backdrop {
+  background: var(--scrim);
+}
+
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+
+.new-project form {
+  padding: var(--s6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+}
+
+.new-project h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.field > span,
+.choices legend {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  padding: 0;
+  margin-bottom: var(--s1);
+}
+
+.field input {
+  height: 32px;
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  font-size: 14px;
+}
+
+.choices {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.choice {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  column-gap: var(--s2);
+  align-items: center;
+  padding: var(--s3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+  cursor: pointer;
+  transition:
+    border-color var(--t-hover) ease,
+    background-color var(--t-hover) ease;
+}
+
+.choice input {
+  grid-row: span 2;
+  accent-color: var(--accent);
+  margin: 0;
+}
+
+.choice > span {
+  grid-column: 2;
+  color: var(--ink-muted);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.choice > button {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+}
+
+.choice:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-tint);
+}
+
+.new-project footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s2);
+  margin-top: var(--s2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .start,
+  .new-project[open],
+  .drop {
+    animation: none;
+    transition: none;
+  }
 }
 
 .status {
   position: absolute;
+  z-index: 11; /* over the start screen */
   top: var(--s3);
   left: 50%;
   transform: translateX(-50%);
@@ -906,6 +1710,20 @@ html.resizing * {
   color: var(--ink-muted);
 }
 
+/* On the right edge the names float to the left of the strip. */
+.palette[data-edge='right'] .tool-name {
+  left: auto;
+  right: calc(100% + 10px);
+}
+
+/* Lying flat, the names would overlap each other: the tooltips name the tools instead. */
+.palette[data-edge='top'] .tool-name,
+.palette[data-edge='bottom'] .tool-name,
+.palette[data-edge='top'] .names-toggle,
+.palette[data-edge='bottom'] .names-toggle {
+  display: none;
+}
+
 .palette[data-names='false'] .tool-name {
   opacity: 0;
   transform: translate(-6px, -50%);
@@ -1036,7 +1854,7 @@ html.resizing * {
 }
 .warning-mark {
   grid-row: span 2;
-  color: #d4a20a;
+  color: var(--badge);
 }
 .warning-name {
   font-weight: 600;

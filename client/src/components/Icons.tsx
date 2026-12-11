@@ -170,10 +170,10 @@ const FACES: Record<Face, string> = {
 }
 const HIDDEN: Face[] = ['bottom', 'back', 'left']
 
-/** A side view: a see-through cube with the face you look at filled; hidden edges dotted. */
+/** A side view: a see-through cube with the face you look at filled blue; hidden edges dotted. */
 export const ViewCubeIcon = ({ face }: { face: Face }) => (
   <Svg>
-    <path d={FACES[face]} fill="currentColor" fillOpacity={HIDDEN.includes(face) ? 0.3 : 0.7} stroke="none" />
+    <path d={FACES[face]} fill="var(--accent)" fillOpacity={HIDDEN.includes(face) ? 0.35 : 0.75} stroke="none" />
     <path d="M5.5 10.5V2M5.5 10.5H14M5.5 10.5L2 14" strokeWidth="1" strokeDasharray="0.1 2" />
     <path d="M2 5.5h8.5V14H2zM2 5.5L5.5 2H14l-3.5 3.5M14 2v8.5L10.5 14" />
   </Svg>
@@ -240,10 +240,13 @@ export const EyeIcon = ({ state }: { state: 'on' | 'off' | 'some' }) => (
   </Svg>
 )
 
-/** Model tree: a parent with indented children. */
+/** Model tree: a parent node branching down to two children. */
 export const TreeIcon = () => (
   <Svg>
-    <path d="M3 2.5v9h3.5M3 6.5h3.5M9 6.5h4.5M9 11.5h4.5M9 2.5h4.5M3 2.5h3.5" />
+    <rect x="2" y="1.5" width="5" height="4" rx="1" />
+    <rect x="9" y="6.5" width="5" height="3.5" rx="1" />
+    <rect x="9" y="11" width="5" height="3.5" rx="1" />
+    <path d="M4.5 5.5v7.25H9M4.5 8.25H9" />
   </Svg>
 )
 
@@ -258,5 +261,47 @@ export const ExpandAllIcon = () => (
 export const CollapseAllIcon = () => (
   <Svg>
     <path d="M4.5 7.5L8 4l3.5 3.5M4.5 12L8 8.5l3.5 3.5" />
+  </Svg>
+)
+
+/** Tray with an arrow out: start from a file. */
+export const UploadIcon = () => (
+  <Svg>
+    <path d="M8 10.5v-8M4.5 6L8 2.5 11.5 6M2.5 10v3.5h11V10" />
+  </Svg>
+)
+
+/** Folder: open a saved project. */
+export const FolderIcon = () => (
+  <Svg>
+    <path d="M1.5 4v9.5h13v-8H7.5L6 4zM1.5 7h13" />
+  </Svg>
+)
+
+/** Four tiles: start from a template. */
+export const TemplateIcon = () => (
+  <Svg>
+    <path d="M2.5 2.5h4.5v4.5H2.5zM9 2.5h4.5v4.5H9zM2.5 9h4.5v4.5H2.5zM9 9h4.5v4.5H9z" />
+  </Svg>
+)
+
+export const SearchIcon = () => (
+  <Svg>
+    <circle cx="7" cy="7" r="4.5" />
+    <path d="M10.3 10.3l3.2 3.2" />
+  </Svg>
+)
+
+/** Three dots: more actions. */
+export const MoreIcon = () => (
+  <Svg>
+    <path d="M3.5 8h.01M8 8h.01M12.5 8h.01" strokeWidth="2.5" />
+  </Svg>
+)
+
+/** Left arrow: back. */
+export const BackIcon = () => (
+  <Svg>
+    <path d="M13.5 8h-11M6.5 4L2.5 8l4 4" />
   </Svg>
 )

@@ -497,11 +497,13 @@ engine/
 
 # Example IFC models and other sample input: keep local only
 examples/
+Projects/
 
 # web-ifc wasm, copied from node_modules by `npm run copy:wasm`
 client/public/wasm/
 
 # FreeCAD floor-plan spike output
+*.fcstd
 
 # Server: virtualenv and stored uploads/results
 server/.venv/
