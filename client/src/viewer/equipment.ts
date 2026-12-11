@@ -32,10 +32,12 @@ function setLines(l: ReturnType<typeof overlayLines>, pairs: THREE.Vector3[]) {
   l.material.color.copy(token('--accent'))
 }
 
-/** Light fills for what is selected (blue) and what clashes (red): the theme's colour faded
- *  into the surface, so they suit light and dark. */
+/** Light fills: HVAC (blue, AHUs a shade deeper), selected (green) and clashing (red): the
+ *  theme's colour faded into the surface, so they suit light and dark. Borders are the full colour. */
 const TINT = 0.55 // mixed in linear light, so it looks paler than the number suggests
-const selectTint = () => token('--surface').lerp(token('--accent'), TINT)
+export const hvacTint = (kind: Equipment['kind'] | 'duct' = 'duct') => token('--surface').lerp(token('--accent'), kind === 'ahu' ? 0.5 : 0.3)
+// A bright green (the theme's --stamp is a dark ink green, which made the fill murky).
+export const selectTint = () => token('--surface').lerp(new THREE.Color('#5fd06f'), 0.55)
 const clashTint = (selected = false) => token('--surface').lerp(token('--redline'), selected ? 0.85 : TINT)
 
 const edgesOf = (mesh: THREE.Mesh) => (mesh.children[0] as THREE.LineSegments<THREE.EdgesGeometry, THREE.LineBasicMaterial>).material
@@ -44,7 +46,9 @@ export class EquipmentLayer {
   readonly group = new THREE.Group()
   private readonly measure = overlayLines()
   readonly preview: THREE.Mesh<THREE.BoxGeometry, THREE.MeshBasicMaterial>
-  private readonly previewEdges: THREE.LineSegments<THREE.EdgesGeometry, THREE.LineBasicMaterial>
+  /** Dashed: not placed yet. Rebuilt (not scaled) per size, so dashes stay even on every side. */
+  private readonly previewEdges: THREE.LineSegments<THREE.EdgesGeometry, THREE.LineDashedMaterial>
+  private previewSize = ''
   private meshes = new Map<string, THREE.Mesh<THREE.BoxGeometry, THREE.MeshBasicMaterial>>()
   private hiddenKinds = new Set<Equipment['kind']>()
   /** Ids of the selected items (a drag on one moves them all). */
@@ -60,11 +64,11 @@ export class EquipmentLayer {
     this.group.name = 'equipment'
     this.preview = new THREE.Mesh(
       boxGeometry(1, 1, 1),
-      new THREE.MeshBasicMaterial({ depthTest: false }),
+      new THREE.MeshBasicMaterial({ depthTest: false, transparent: true, opacity: 0.5 }),
     )
     this.previewEdges = new THREE.LineSegments(
       new THREE.EdgesGeometry(this.preview.geometry),
-      new THREE.LineBasicMaterial({ depthTest: false }),
+      new THREE.LineDashedMaterial({ depthTest: false, dashSize: 0.06, gapSize: 0.04 }),
     )
     this.preview.add(this.previewEdges)
     this.preview.renderOrder = 10
@@ -119,14 +123,14 @@ export class EquipmentLayer {
   }
 
   /** Colours from the theme: diffusers light, AHUs darker; selected ones show by a light
-   *  accent tint and an accent outline, never a solid fill. */
+   *  green tint and a green outline, never a solid fill. */
   restyle() {
     for (const [id, mesh] of this.meshes) {
       const kind = mesh.userData.kind as Equipment['kind']
       const on = this.selected.has(id)
       const clash = this.moving?.ids.includes(id) ? !this.moving.clear : this.clashing.has(id)
-      mesh.material.color.copy(clash ? clashTint(on) : on ? selectTint() : kind === 'diffuser' ? token('--surface') : token('--rule'))
-      edgesOf(mesh).color.copy(clash ? token('--redline') : on ? token('--accent') : token('--ink'))
+      mesh.material.color.copy(clash ? clashTint(on) : on ? selectTint() : hvacTint(kind))
+      edgesOf(mesh).color.copy(clash ? token('--redline') : on ? token('--stamp') : token('--accent'))
     }
   }
 
@@ -172,13 +176,21 @@ export class EquipmentLayer {
       .map(([, m]) => new THREE.Box3().setFromObject(m, true))
   }
 
-  /** Moves and sizes the preview: it looks like a placed item, light red when it clashes. */
-  showPreview(at: THREE.Vector3, size: Equipment['size'], clear: boolean) {
+  /** Moves and sizes the preview: a see-through, dashed placed item; light red when it clashes. */
+  showPreview(at: THREE.Vector3, size: Equipment['size'], clear: boolean, kind: Equipment['kind'] = 'diffuser') {
+    const key = `${size.w},${size.h},${size.d}`
+    if (key !== this.previewSize) {
+      this.previewSize = key
+      this.preview.geometry.dispose()
+      this.preview.geometry = boxGeometry(size.w, size.h, size.d)
+      this.previewEdges.geometry.dispose()
+      this.previewEdges.geometry = new THREE.EdgesGeometry(this.preview.geometry)
+      this.previewEdges.computeLineDistances()
+    }
     this.preview.visible = true
     this.preview.position.copy(at)
-    this.preview.scale.set(size.w, size.h, size.d)
-    this.preview.material.color.copy(clear ? token('--surface') : clashTint())
-    this.previewEdges.material.color.copy(clear ? token('--ink') : token('--redline'))
+    this.preview.material.color.copy(clear ? hvacTint(kind) : clashTint())
+    this.previewEdges.material.color.copy(clear ? token('--accent') : token('--redline'))
   }
 
   /** Draws the items in `from` (id → underside centre) moved by `delta`, looking as they do

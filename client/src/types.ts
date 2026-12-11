@@ -111,7 +111,8 @@ export const DEFAULT_INPUTS: Inputs = {
 export const DIFFUSER_DEPTH = 0.3
 
 /** What is picked: an IFC element (by GlobalId) or one or more placed items. */
-export type Selection = { kind: 'ifc'; guid: string; category: string } | { kind: 'equipment'; ids: string[] } | null
+/** Model elements: every selected guid, the last clicked last (its properties show). */
+export type Selection = { kind: 'ifc'; guids: string[] } | { kind: 'equipment'; ids: string[] } | null
 
 /** The open view: 3D, a storey plan (storey guid) or a side. */
 export type ViewId = '3d' | `plan:${string}` | `bottom:${string}` | 'front' | 'back' | 'left' | 'right'

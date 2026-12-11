@@ -7,7 +7,7 @@ import * as FRAGS from '@thatopen/fragments'
 import workerUrl from '@thatopen/fragments/worker?url'
 import * as THREE from 'three'
 import type { Equipment, EquipmentKind, ModelInfo, Selection, ViewId } from '../types'
-import { EquipmentLayer, isClear, snapAlign } from './equipment'
+import { EquipmentLayer, hvacTint, isClear, selectTint, snapAlign } from './equipment'
 import { showItems } from './visibility'
 import { followTheme, token } from './theme'
 
@@ -28,6 +28,9 @@ const MIN_THROUGH = 1
 /** Layers off when a model loads: they sit on top and hide the storey from above. */
 export const HIDDEN_BY_DEFAULT = ['IfcCovering', 'IfcRoof']
 /** Never obstacles: voids, zones, annotation and the spatial structure itself. */
+/** The model's own HVAC parts, drawn blue like the items placed here. (IFC2X3 files type
+ *  ducts as plain IfcFlowSegment, shared with pipes, so those stay grey.) */
+const HVAC = [/^IFCDUCT(SEGMENT|FITTING|SILENCER)$/, /^IFCAIRTERMINAL(BOX)?$/, /^IFCDAMPER$/]
 const NOT_OBSTACLES = /^IFC(SPACE|OPENINGELEMENT|ANNOTATION|SITE|BUILDING|BUILDINGSTOREY|DISTRIBUTIONPORT|VIRTUALELEMENT|GRID|ZONE|PROJECT)$/
 
 /** A storey in viewer coordinates (three.js, Y up, metres). */
@@ -123,7 +126,15 @@ export class Viewer {
   private readonly grownGroup = new THREE.Group()
   private readonly grownMaterial = new THREE.MeshLambertMaterial()
   private readonly grownSelected = new THREE.MeshLambertMaterial()
-  private selectedGuid: string | null = null
+  private selectedGuids = new Set<string>()
+  /** The selected model elements (local ids), to put back as they were on the next selection. */
+  private selectedLocal: number[] = []
+  private lastSel: Selection = null
+  private hvacIds = new Set<number>()
+  /** The selected model element's outline: edge lines built once per selection, so orbiting
+   *  costs nothing (an outline pass would redraw the scene every frame). */
+  private readonly selectEdges = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial())
+  private readonly grownEdges = new THREE.LineSegments(new THREE.BufferGeometry(), this.selectEdges.material)
 
   private readonly cb: ViewerCallbacks
   private readonly stopTheme: () => void
@@ -166,8 +177,10 @@ export class Viewer {
       world.scene.three.background = token('--canvas')
       grid.config.color = token('--hairline')
       this.equipment.restyle()
-      this.grownMaterial.color.copy(token('--rule'))
-      this.grownSelected.color.copy(token('--accent'))
+      this.grownMaterial.color.copy(hvacTint())
+      this.grownSelected.color.copy(selectTint())
+      this.selectEdges.material.color.copy(token('--stamp'))
+      void this.paintHvac().then(() => this.highlight(this.lastSel))
     })
 
     this.fragments = this.components.get(OBC.FragmentsManager)
@@ -188,7 +201,12 @@ export class Viewer {
     this.hider = this.components.get(OBC.Hider)
 
     this.listen(world.renderer.three.domElement)
+    // A window resize changes the camera; fragments drops the model until told to redraw.
+    // (Side panels do not resize the view: it sits under them.)
+    this.resizeWatch.observe(container)
   }
+
+  private readonly resizeWatch = new ResizeObserver(() => void this.fragments.core.update(true))
 
   // ── Model ────────────────────────────────────────────────────────────────────
   /** Replaces the model (one at a time) with an IFC file. Returns the seconds it took. */
@@ -203,6 +221,8 @@ export class Viewer {
     this.focus = null
     this.hiddenClasses = new Set(HIDDEN_BY_DEFAULT.map((c) => c.toUpperCase()))
     this.classIds.clear()
+    this.hvacIds.clear()
+    this.selectedLocal = []
     this.hiddenItems.clear()
     this.heights.clear()
     this.clearGrown()
@@ -226,6 +246,8 @@ export class Viewer {
     const classes = await model.getItemsOfCategories(info.layers.map((l) => new RegExp(`^${l.ifcClass.toUpperCase()}$`)))
     this.classIds = new Map(Object.entries(classes))
     this.classNames = new Map(info.layers.map((l) => [l.ifcClass.toUpperCase(), l.ifcClass]))
+    this.hvacIds = new Set(Object.values(await model.getItemsOfCategories(HVAC)).flat())
+    await this.paintHvac()
 
     const storeys: Omit<Storey, 'top'>[] = []
     for (const [i, s] of info.storeys.entries()) {
@@ -317,9 +339,8 @@ export class Viewer {
       this.grownGroup.remove(old.mesh)
       old.mesh.geometry.dispose()
     }
-    const mesh = new THREE.Mesh(geometry, guid === this.selectedGuid ? this.grownSelected : this.grownMaterial)
-    const [data] = await model.getItemsData([localId], { attributesDefault: false })
-    mesh.userData = { guid, category: String((data?._category as { value?: unknown } | undefined)?.value ?? '') }
+    const mesh = new THREE.Mesh(geometry, this.selectedGuids.has(guid) ? this.grownSelected : this.grownMaterial)
+    mesh.userData = { guid }
     this.grownGroup.add(mesh)
     this.grown.set(guid, { mesh, localId })
     await this.applyVisibility()
@@ -516,23 +537,89 @@ export class Viewer {
     await this.fragments.core.update(true)
   }
 
+  /** Colours the model's HVAC parts light blue: once per model (and theme), so it costs
+   *  nothing while moving round. */
+  private async paintHvac() {
+    if (!this.model || !this.hvacIds.size) return
+    await this.fragments.highlight(this.fill(hvacTint()), { [this.model.modelId]: this.hvacIds })
+    await this.fragments.core.update(true)
+  }
+
+  private fill(color: THREE.Color): FRAGS.MaterialDefinition {
+    return { color, opacity: 1, transparent: false, renderedFaces: FRAGS.RenderedFaces.TWO }
+  }
+
   // ── Selection ────────────────────────────────────────────────────────────────
   async highlight(sel: Selection) {
+    this.lastSel = sel
     if (!this.model) return
-    await this.fragments.resetHighlight()
+    const modelId = this.model.modelId
+    // Put the last selected elements back: blue if HVAC, else their own colours.
+    const prev = this.selectedLocal
+    this.selectedLocal = []
+    const prevHvac = prev.filter((id) => this.hvacIds.has(id))
+    const prevPlain = prev.filter((id) => !this.hvacIds.has(id))
+    if (prevHvac.length) await this.fragments.highlight(this.fill(hvacTint()), { [modelId]: new Set(prevHvac) })
+    if (prevPlain.length) await this.fragments.resetHighlight({ [modelId]: new Set(prevPlain) })
+    this.selectEdges.removeFromParent()
+    this.grownEdges.removeFromParent()
     this.equipment.select(sel?.kind === 'equipment' ? sel.ids : [])
-    this.selectedGuid = sel?.kind === 'ifc' ? sel.guid : null
-    for (const [guid, { mesh }] of this.grown) mesh.material = guid === this.selectedGuid ? this.grownSelected : this.grownMaterial
-    if (sel?.kind === 'ifc' && this.model) {
-      const [localId] = await this.model.getLocalIdsByGuids([sel.guid])
-      if (localId !== null && localId !== undefined) {
-        await this.fragments.highlight(
-          { color: token('--accent'), opacity: 1, transparent: false, renderedFaces: FRAGS.RenderedFaces.TWO },
-          { [this.model.modelId]: new Set([localId]) },
-        )
+    this.selectedGuids = new Set(sel?.kind === 'ifc' ? sel.guids : [])
+    for (const [guid, { mesh }] of this.grown) mesh.material = this.selectedGuids.has(guid) ? this.grownSelected : this.grownMaterial
+    if (sel?.kind === 'ifc') {
+      const ids = (await this.model.getLocalIdsByGuids(sel.guids)).filter((id): id is number => id !== null && id !== undefined)
+      if (ids.length) {
+        this.selectedLocal = ids
+        await this.fragments.highlight(this.fill(selectTint()), { [modelId]: new Set(ids) })
+        await this.outline(sel.guids)
       }
     }
     await this.fragments.core.update(true)
+  }
+
+  /** Draws green edges round the selected model elements (a grown duct's own mesh if it has
+   *  one). Grown meshes are in our own scene space, the model's pieces in the model's, so each
+   *  set gets its own lines. */
+  private async outline(guids: string[]) {
+    const model = this.model
+    if (!model) return
+    const grownParts: THREE.BufferGeometry[] = []
+    const modelParts: THREE.BufferGeometry[] = []
+    const plain: string[] = []
+    for (const guid of guids) {
+      const grown = this.grown.get(guid)
+      if (grown) grownParts.push(new THREE.EdgesGeometry(grown.mesh.geometry, 30))
+      else plain.push(guid)
+    }
+    const ids = (await model.getLocalIdsByGuids(plain)).filter((id): id is number => id !== null && id !== undefined)
+    for (const meshes of ids.length ? await model.getItemsGeometry(ids) : []) {
+      for (const m of meshes) {
+        if (!m.positions || !m.indices) continue
+        const g = new THREE.BufferGeometry()
+        g.setAttribute('position', new THREE.BufferAttribute(Float32Array.from(m.positions), 3))
+        g.setIndex(new THREE.BufferAttribute(m.indices, 1))
+        modelParts.push(new THREE.EdgesGeometry(g, 30).applyMatrix4(m.transform))
+        g.dispose()
+      }
+    }
+    // The selection moved on while we read the geometry.
+    const stale = guids.length !== this.selectedGuids.size || guids.some((g) => !this.selectedGuids.has(g))
+    const merged = (parts: THREE.BufferGeometry[]) => {
+      const arrays = parts.map((p) => p.getAttribute('position').array as Float32Array)
+      parts.forEach((p) => p.dispose())
+      const pos = new Float32Array(arrays.reduce((n, a) => n + a.length, 0))
+      arrays.reduce((at, a) => (pos.set(a, at), at + a.length), 0)
+      return new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(pos, 3))
+    }
+    const forModel = merged(modelParts)
+    const forGrown = merged(grownParts)
+    if (stale) return void (forModel.dispose(), forGrown.dispose())
+    this.selectEdges.geometry.dispose()
+    this.selectEdges.geometry = forModel
+    this.grownEdges.geometry.dispose()
+    this.grownEdges.geometry = forGrown
+    model.object.add(this.selectEdges)
+    this.grownGroup.add(this.grownEdges)
   }
 
   /** Selects what is under the cursor: placed equipment or an IFC element, the nearer. */
@@ -550,14 +637,12 @@ export class Viewer {
       return this.cb.onSelect({ kind: 'equipment', ids: [equipment.id] }, add)
     }
     if (grown && (!hit || grown.distance <= hit.distance)) {
-      const { guid, category } = grown.object.userData as { guid: string; category: string }
-      return this.cb.onSelect({ kind: 'ifc', guid, category }, add)
+      const { guid } = grown.object.userData as { guid: string }
+      return this.cb.onSelect({ kind: 'ifc', guids: [guid] }, add)
     }
     if (!hit?.fragments) return this.cb.onSelect(null, add)
     const [guid] = await hit.fragments.getGuidsByLocalIds([hit.localId])
-    const [data] = await hit.fragments.getItemsData([hit.localId], { attributesDefault: false })
-    const category = String((data?._category as { value?: unknown } | undefined)?.value ?? '')
-    this.cb.onSelect(guid ? { kind: 'ifc', guid, category } : null, add)
+    this.cb.onSelect(guid ? { kind: 'ifc', guids: [guid] } : null, add)
   }
 
   // ── Placing ──────────────────────────────────────────────────────────────────
@@ -745,7 +830,7 @@ export class Viewer {
         this.cb.onPreview(null)
         return
       }
-      this.equipment.showPreview(p.at, this.placing.size, p.clear)
+      this.equipment.showPreview(p.at, this.placing.size, p.clear, this.placing.kind)
       this.cb.onPreview(p.clear ? 'clear' : 'clash')
     })
     canvas.addEventListener('pointerleave', () => {
@@ -789,6 +874,7 @@ export class Viewer {
   dispose() {
     this.measureLabel.remove()
     this.stopTheme()
+    this.resizeWatch.disconnect()
     this.model = null
     this.components.dispose()
   }

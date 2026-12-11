@@ -147,6 +147,11 @@ export default function App() {
             const ids = prev.ids.includes(id) ? prev.ids.filter((x) => x !== id) : [...prev.ids, id]
             return ids.length ? { kind: 'equipment', ids } : null
           }
+          if (sel.kind === 'ifc' && prev?.kind === 'ifc') {
+            const g = sel.guids[0]
+            const guids = prev.guids.includes(g) ? prev.guids.filter((x) => x !== g) : [...prev.guids, g]
+            return guids.length ? { kind: 'ifc', guids } : null
+          }
           return sel
         }),
       onPreview: setPreview,
@@ -541,7 +546,7 @@ export default function App() {
         gridTemplateColumns: `${panels.leftOpen ? panels.left : RAIL}px minmax(0, 1fr) ${panels.rightOpen ? panels.right : RAIL}px`,
       }}
     >
-      <aside className="left">
+      <aside className="left" style={{ '--side-w': `${panels.leftOpen ? panels.left : RAIL}px` } as React.CSSProperties}>
         {panels.leftOpen ? (
           <>
             <div className="side-head">{sideToggle('left')}</div>
@@ -609,7 +614,7 @@ export default function App() {
         <ControlsHelp open={helpOpen} onOpen={setHelpOpen} />
         <UserInputs open={inputsOpen} onOpen={setInputsOpen} inputs={inputs} onChange={setInputs} />
       </main>
-      <aside className="right">
+      <aside className="right" style={{ '--side-w': `${panels.rightOpen ? panels.right : RAIL}px` } as React.CSSProperties}>
         {panels.rightOpen ? (
           <>
             <Splitter side="right" width={panels.right} onWidth={(right) => setPanels((p) => ({ ...p, right }))} />

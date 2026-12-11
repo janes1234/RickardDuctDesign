@@ -49,7 +49,7 @@ export function ModelTree(props: Props) {
     })
 
   // A pick in the workspace: open its storey and class, then bring its row into view.
-  const selectedKey = selection?.kind === 'ifc' ? selection.guid : selection?.kind === 'equipment' ? selection.ids[0] : null
+  const selectedKey = selection?.kind === 'ifc' ? selection.guids.at(-1)! : selection?.kind === 'equipment' ? selection.ids[0] : null
   useEffect(() => {
     if (!selectedKey) return
     let path: string[] | null = null
@@ -211,8 +211,8 @@ export function ModelTree(props: Props) {
                           {g.items.map((i) => (
                             <li key={i.guid} role="treeitem">
                               {row(i.guid, 2, i.name, {
-                                selected: selection?.kind === 'ifc' && selection.guid === i.guid,
-                                onClick: () => props.onSelect({ kind: 'ifc', guid: i.guid, category: g.ifcClass.toUpperCase() }),
+                                selected: selection?.kind === 'ifc' && selection.guids.includes(i.guid),
+                                onClick: () => props.onSelect({ kind: 'ifc', guids: [i.guid] }),
                                 title: `${i.name} (${g.ifcClass})`,
                                 tail: eye([{ id: i.localId, ifcClass: g.ifcClass }], i.name),
                               })}

@@ -183,7 +183,10 @@ export function PropertiesPanel({ selection, modelId, equipment, terminals, grow
       <h2>Properties</h2>
       <div className="props-body">
         {selection?.kind === 'ifc' && modelId ? (
-          <IfcProperties modelId={modelId} guid={selection.guid} terminals={terminals} grown={grown} growing={growing} onGrow={onGrow} />
+          <>
+            {selection.guids.length > 1 && <p className="muted">{selection.guids.length} elements selected. Showing the last one clicked.</p>}
+            <IfcProperties modelId={modelId} guid={selection.guids.at(-1)!} terminals={terminals} grown={grown} growing={growing} onGrow={onGrow} />
+          </>
         ) : placed ? (
           <EquipmentProperties e={placed} storey={storeyName(placed.storeyGuid)} onEdit={onEdit} onDelete={onDelete} />
         ) : ids.length > 1 ? (
