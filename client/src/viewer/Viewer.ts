@@ -7,7 +7,7 @@ import * as FRAGS from '@thatopen/fragments'
 import workerUrl from '@thatopen/fragments/worker?url'
 import * as THREE from 'three'
 import type { Equipment, EquipmentKind, ModelInfo, Selection, ViewId } from '../types'
-import { EquipmentLayer, isClear } from './equipment'
+import { EquipmentLayer, isClear, snapAlign } from './equipment'
 import { showItems } from './visibility'
 import { followTheme, token } from './theme'
 
@@ -56,10 +56,26 @@ export interface PlaceSpec {
   aboveFloor: number
 }
 
+export interface Measure {
+  d: number
+  dx: number
+  dy: number
+  dz: number
+  /** Still following the cursor: the second point is not clicked yet. */
+  live: boolean
+}
+
+/** Snapping lines items up within this many pixels of another's centre. */
+const SNAP_PX = 10
+
 export interface ViewerCallbacks {
   /** `additive`: Shift or Ctrl was held, so add to (or toggle in) the selection. */
   onSelect(sel: Selection, additive: boolean): void
   onPlace(kind: EquipmentKind, at: THREE.Vector3, storeyGuid: string): void
+  /** Placed items dragged to new spots (viewer axes) in a 2D view, clear of everything. */
+  onMove(moves: { id: string; at: THREE.Vector3 }[]): void
+  /** The measure tool's reading (m, IFC axes: x east, y north, z up); null: none. */
+  onMeasure(m: Measure | null): void
   /** The preview under the cursor: clear, clashing, or none (cursor off the model). */
   onPreview(state: 'clear' | 'clash' | null): void
 }
@@ -80,6 +96,14 @@ export class Viewer {
   /** Fragments moves the model near the origin by this much (viewer axes). */
   private offset = new THREE.Vector3()
   private placing: PlaceSpec | null = null
+  /** Line items up with each other while placing, dragging and measuring. */
+  snap = true
+  private measuring = false
+  /** The measure's first point, once clicked. */
+  private measureFrom: THREE.Vector3 | null = null
+  /** The measured length, shown at the middle of the measure line. */
+  private readonly measureLabel = document.createElement('div')
+  private measureMid: THREE.Vector3 | null = null
   /** Element boxes to test placements against; worked out on first use per model. */
   private obstacles: Promise<THREE.Box3[]> | null = null
   /** The storey every view is limited to (picked by opening its plan); null: the whole building. */
@@ -107,6 +131,9 @@ export class Viewer {
 
   constructor(container: HTMLElement, cb: ViewerCallbacks) {
     this.cb = cb
+    this.measureLabel.className = 'measure-label'
+    this.measureLabel.hidden = true
+    container.append(this.measureLabel)
     const worlds = this.components.get(OBC.Worlds)
     const world = worlds.create<OBC.SimpleScene, OBC.OrthoPerspectiveCamera, OBC.SimpleRenderer>()
     world.scene = new OBC.SimpleScene(this.components)
@@ -127,6 +154,7 @@ export class Viewer {
       r.autoClear = false
       r.render(overlay, world.camera.three)
       r.autoClear = true
+      this.placeMeasureLabel()
     })
 
     // A plain grid with no fade into a hazy horizon; shown in 2D views only (switchView).
@@ -245,6 +273,20 @@ export class Viewer {
   /** Shows the placed equipment (positions in IFC coordinates). */
   setEquipment(list: Equipment[]) {
     this.equipment.sync(list.map((e) => ({ ...e, at: this.fromIfc(e.at) })))
+    void this.markClashes()
+  }
+
+  private clashRun = 0
+  /** Marks the placed items that run into the model or each other (light red until moved). */
+  private async markClashes() {
+    const run = ++this.clashRun
+    const model = await this.getObstacles()
+    if (run !== this.clashRun) return // the list changed meanwhile
+    const clashing = this.equipment.ids().filter((id) => {
+      const it = this.equipment.get(id)!
+      return !isClear(it.at, it.size, [...model, ...this.equipment.boxes([id])])
+    })
+    this.equipment.setClashing(clashing)
   }
 
   // ── Grown ducts (proof of concept) ───────────────────────────────────────────
@@ -341,6 +383,7 @@ export class Viewer {
   async switchView(view: ViewId) {
     this.equipment.hidePreview()
     this.cb.onPreview(null)
+    this.setMeasuring(this.measuring)
     if (view === '3d') {
       if (this.views.hasOpenViews) this.views.close()
       await this.fit3d()
@@ -532,19 +575,75 @@ export class Viewer {
   private async previewAt(ev: PointerEvent) {
     const storey = this.view === '3d' ? undefined : (this.storeyOf(this.view) ?? this.focus)
     if (!this.placing || !storey) return null
-    const ray = this.rayAt(ev)
     const y = storey.level + this.placing.aboveFloor
-    const look = this.world.camera.three.getWorldDirection(new THREE.Vector3())
-    // shortcut: from a side the depth is the model's middle, until ducts take depth from a pick.
-    const plane =
-      Math.abs(look.y) > 0.9
-        ? new THREE.Plane(new THREE.Vector3(0, 1, 0), -y)
-        : new THREE.Plane().setFromNormalAndCoplanarPoint(look, this.model?.box.getCenter(new THREE.Vector3()) ?? new THREE.Vector3())
-    const at = ray.ray.intersectPlane(plane, new THREE.Vector3())
+    const plane = this.workPlane(y)
+    const at = this.rayAt(ev).ray.intersectPlane(plane, new THREE.Vector3())
     if (!at) return null
     at.y = y
+    this.snapAt(at, ev, plane)
     const obstacles = [...(await this.getObstacles()), ...this.equipment.boxes()]
     return { at, storey, clear: isClear(at, this.placing.size, obstacles) }
+  }
+
+  /** The plane the cursor works on in a 2D view: level `y` from above or below. */
+  private workPlane(y: number) {
+    const look = this.world.camera.three.getWorldDirection(new THREE.Vector3())
+    // shortcut: from a side the depth is the model's middle, until ducts take depth from a pick.
+    return Math.abs(look.y) > 0.9
+      ? new THREE.Plane(new THREE.Vector3(0, 1, 0), -y)
+      : new THREE.Plane().setFromNormalAndCoplanarPoint(look, this.model?.box.getCenter(new THREE.Vector3()) ?? new THREE.Vector3())
+  }
+
+  /** With snapping on, lines `at` (on `plane`, under the cursor) up with the items on show but
+   *  `skip`. */
+  private snapAt(at: THREE.Vector3, ev: PointerEvent, plane: THREE.Plane, skip: string[] = [], axes?: ('x' | 'y' | 'z')[]) {
+    if (!this.snap) return
+    const a = this.rayAt(ev).ray.intersectPlane(plane, new THREE.Vector3())
+    const b = this.rayAt({ clientX: ev.clientX + SNAP_PX, clientY: ev.clientY }).ray.intersectPlane(plane, new THREE.Vector3())
+    if (!a || !b) return
+    snapAlign(at, this.equipment.centres(skip), plane.normal, a.distanceTo(b), axes)
+  }
+
+  // ── Measuring ────────────────────────────────────────────────────────────────
+  /** Starts or stops the measure tool; either way clears the last reading. */
+  setMeasuring(on: boolean) {
+    this.measuring = on
+    this.measureFrom = null
+    this.showMeasure(null)
+    this.cb.onMeasure(null)
+  }
+
+  /** The point under the cursor at floor level (from above or below) of the open storey. */
+  private measurePoint(ev: PointerEvent) {
+    const storey = this.view === '3d' ? undefined : (this.storeyOf(this.view) ?? this.focus)
+    if (!storey) return null
+    const plane = this.workPlane(storey.level)
+    const at = this.rayAt(ev).ray.intersectPlane(plane, new THREE.Vector3())
+    if (at) this.snapAt(at, ev, plane, [], ['x', 'y', 'z'])
+    return at && { at }
+  }
+
+  /** The measure line from `a` to `b`, labelled with its length; null: none. */
+  private showMeasure(a: THREE.Vector3 | null, b?: THREE.Vector3) {
+    this.equipment.showMeasure(a, b)
+    this.measureMid = a && b ? a.clone().add(b).multiplyScalar(0.5) : null
+    if (a && b) this.measureLabel.textContent = `${a.distanceTo(b).toFixed(3)} m`
+    this.placeMeasureLabel()
+  }
+
+  /** Keeps the label on the line's middle as the camera moves (after every render). */
+  private placeMeasureLabel() {
+    const label = this.measureLabel
+    label.hidden = !this.measureMid
+    if (!this.measureMid) return
+    const p = this.measureMid.clone().project(this.world.camera.three)
+    const canvas = this.world.renderer!.three.domElement
+    label.style.left = `${((p.x + 1) / 2) * canvas.clientWidth}px`
+    label.style.top = `${((1 - p.y) / 2) * canvas.clientHeight}px`
+  }
+
+  private reading(a: THREE.Vector3, b: THREE.Vector3, live: boolean): Measure {
+    return { d: a.distanceTo(b), dx: b.x - a.x, dy: -(b.z - a.z), dz: b.y - a.y, live }
   }
 
   private getObstacles() {
@@ -563,7 +662,7 @@ export class Viewer {
   }
 
   // ── Input ────────────────────────────────────────────────────────────────────
-  private rayAt(ev: PointerEvent) {
+  private rayAt(ev: { clientX: number; clientY: number }) {
     const rect = this.world.renderer!.three.domElement.getBoundingClientRect()
     const ndc = new THREE.Vector2(
       ((ev.clientX - rect.left) / rect.width) * 2 - 1,
@@ -580,7 +679,63 @@ export class Viewer {
     canvas.addEventListener('pointerdown', (e) => {
       if (e.button === 0) down = { x: e.clientX, y: e.clientY }
     })
+    // Dragging placed items in a 2D view: the one pressed, or the whole selection if it is in it.
+    // Caught on the parent in the capture phase so the camera never sees the press and does not pan.
+    type Drag = { id: string; from: Map<string, THREE.Vector3>; sizes: Map<string, Equipment['size']>; plane: THREE.Plane; start: THREE.Vector3; x: number; y: number; delta: THREE.Vector3 | null }
+    let drag: Drag | null = null
+    canvas.parentElement!.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (e.button !== 0 || this.view === '3d' || this.placing || this.measuring) return
+        const hit = this.equipment.hit(this.rayAt(e))
+        const item = hit && this.equipment.get(hit.id)
+        if (!item) return
+        e.stopPropagation()
+        const look = this.world.camera.three.getWorldDirection(new THREE.Vector3())
+        const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(look, item.at)
+        const start = this.rayAt(e).ray.intersectPlane(plane, new THREE.Vector3())
+        if (!start) return
+        const ids = this.equipment.selected.has(hit.id) ? [...this.equipment.selected] : [hit.id]
+        const from = new Map<string, THREE.Vector3>()
+        const sizes = new Map<string, Equipment['size']>()
+        for (const id of ids) {
+          const it = this.equipment.get(id)
+          if (it) from.set(id, it.at), sizes.set(id, it.size)
+        }
+        drag = { id: hit.id, from, sizes, plane, start, x: e.clientX, y: e.clientY, delta: null }
+        canvas.setPointerCapture(e.pointerId)
+      },
+      { capture: true },
+    )
     canvas.addEventListener('pointermove', async (e) => {
+      const d = drag
+      if (d) {
+        if (Math.hypot(e.clientX - d.x, e.clientY - d.y) <= CLICK_SLOP && !d.delta) return // a click, not a drag
+        const at = this.rayAt(e).ray.intersectPlane(d.plane, new THREE.Vector3())
+        if (!at) return
+        // Snap the pressed item; the rest follow it. From a side it moves up and down too, its
+        // underside lining up with others'; from above or below its height stays.
+        const grabbed = d.from.get(d.id)!
+        const moved = at.sub(d.start).add(grabbed)
+        if (Math.abs(d.plane.normal.y) > 0.9) moved.y = grabbed.y
+        this.snapAt(moved, e, d.plane, [...d.from.keys()], ['x', 'y', 'z'])
+        const delta = moved.sub(grabbed)
+        const obstacles = [...(await this.getObstacles()), ...this.equipment.boxes([...d.from.keys()])]
+        if (drag !== d) return // released while the obstacles loaded
+        const clear = [...d.from].every(([id, a]) => isClear(a.clone().add(delta), d.sizes.get(id)!, obstacles))
+        d.delta = clear ? delta : null
+        this.equipment.dragTo(d.from, delta, clear)
+        this.cb.onPreview(clear ? 'clear' : 'clash')
+        return
+      }
+      if (this.measuring) {
+        const p = this.measurePoint(e)
+        if (p && this.measureFrom) {
+          this.showMeasure(this.measureFrom, p.at)
+          this.cb.onMeasure(this.reading(this.measureFrom, p.at, true))
+        }
+        return
+      }
       if (!this.placing) return
       const mine = ++moveToken
       const p = await this.previewAt(e)
@@ -599,10 +754,32 @@ export class Viewer {
       this.cb.onPreview(null)
     })
     canvas.addEventListener('pointerup', async (e) => {
+      if (drag && e.button === 0) {
+        const { from, delta } = drag
+        drag = null
+        this.equipment.dragTo(from, null)
+        this.cb.onPreview(null)
+        if (delta) this.cb.onMove([...from].map(([id, at]) => ({ id, at: at.clone().add(delta) })))
+        else this.pick(e) // a click (or a drop on a clash): select as before, Shift adds
+        return
+      }
       if (!down || e.button !== 0) return
       const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y)
       down = null
       if (moved > CLICK_SLOP) return
+      if (this.measuring) {
+        const p = this.measurePoint(e)
+        if (!p) return
+        if (!this.measureFrom) {
+          this.measureFrom = p.at
+          this.showMeasure(null)
+          return
+        }
+        this.showMeasure(this.measureFrom, p.at)
+        this.cb.onMeasure(this.reading(this.measureFrom, p.at, false))
+        this.measureFrom = null
+        return
+      }
       if (!this.placing) return void this.pick(e)
       const p = await this.previewAt(e)
       if (p?.clear && this.placing) this.cb.onPlace(this.placing.kind, p.at, p.storey.guid)
@@ -610,6 +787,7 @@ export class Viewer {
   }
 
   dispose() {
+    this.measureLabel.remove()
     this.stopTheme()
     this.model = null
     this.components.dispose()

@@ -59,6 +59,22 @@ export const DuctIcon = () => (
   </Svg>
 )
 
+/** Measure: a tape rule with ticks. */
+export const MeasureIcon = () => (
+  <Svg>
+    <path d="M1.5 6h13v4h-13z" />
+    <path d="M4.5 6v2M8 6v2.5M11.5 6v2" strokeWidth="1" />
+  </Svg>
+)
+
+/** Snap: a right angle with its arc, like a drafting square. */
+export const SnapIcon = () => (
+  <Svg>
+    <path d="M4 1.5v13M1.5 12h13" />
+    <path d="M4 7a5 5 0 0 1 5 5" />
+  </Svg>
+)
+
 /** Select: an arrow pointer. */
 export const SelectIcon = () => (
   <Svg>

@@ -1,15 +1,17 @@
 // Tool strip docked on the left edge of the workspace, always visible: Select, Diffuser,
-// AHU, Ducting, and, set apart below them, Design (routes and sizes the ducts).
+// AHU, Ducting, Measure, the Snap toggle, and, set apart below them, Design (routes and sizes the ducts).
 // Each tool has its name floating beside it; an arrow that shows on hover hides the names.
 import { useEffect, useState } from 'react'
-import { AhuIcon, ChevronIcon, DesignIcon, DiffuserIcon, DuctIcon, SelectIcon } from './Icons'
+import { AhuIcon, ChevronIcon, DesignIcon, DiffuserIcon, DuctIcon, MeasureIcon, SelectIcon, SnapIcon } from './Icons'
 
-export type Tool = 'select' | 'diffuser' | 'ahu' | 'duct'
+export type Tool = 'select' | 'diffuser' | 'ahu' | 'duct' | 'measure'
 
 interface Props {
   tool: Tool
   disabled: boolean
   onTool: (tool: Tool) => void
+  snap: boolean
+  onSnap: () => void
 }
 
 const TOOLS: { id: Tool; label: string; key: string; Icon: () => React.JSX.Element }[] = [
@@ -17,11 +19,12 @@ const TOOLS: { id: Tool; label: string; key: string; Icon: () => React.JSX.Eleme
   { id: 'diffuser', label: 'Diffuser', key: 'D', Icon: DiffuserIcon },
   { id: 'ahu', label: 'AHU', key: 'A', Icon: AhuIcon },
   { id: 'duct', label: 'Ducting', key: 'R', Icon: DuctIcon },
+  { id: 'measure', label: 'Measure', key: 'M', Icon: MeasureIcon },
 ]
 
 const NAMES_KEY = 'duct-design:tool-names'
 
-export function ToolPalette({ tool, disabled, onTool }: Props) {
+export function ToolPalette({ tool, disabled, onTool, snap, onSnap }: Props) {
   const [names, setNames] = useState(() => localStorage.getItem(NAMES_KEY) !== 'off')
   useEffect(() => localStorage.setItem(NAMES_KEY, names ? 'on' : 'off'), [names])
   return (
@@ -42,6 +45,12 @@ export function ToolPalette({ tool, disabled, onTool }: Props) {
           </span>
         </button>
       ))}
+      <button className="icon tool" aria-pressed={snap} aria-label="Snap" title={`Snap: line items up with each other (F3), ${snap ? 'on' : 'off'}`} onClick={onSnap}>
+        <SnapIcon />
+        <span className="tool-name" aria-hidden>
+          Snap <kbd>F3</kbd>
+        </span>
+      </button>
       <hr />
       {/* Not wired yet: routes and sizes the ducts in a later step. */}
       <button className="icon tool primary" disabled={disabled} aria-label="Design" title="Design the ducts (coming next)" onClick={() => {}}>

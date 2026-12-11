@@ -409,7 +409,8 @@ input.num {
 }
 
 .workspace[data-placing='clear'] .viewport,
-.workspace[data-placing='none'] .viewport {
+.workspace[data-placing='none'] .viewport,
+.workspace[data-measuring] .viewport {
   cursor: crosshair;
 }
 
@@ -862,8 +863,14 @@ html.resizing * {
     transform var(--t-pop) var(--ease-out);
 }
 
+/* The key as quiet text beside the name, not a grey keycap. */
 .tool-name kbd {
+  padding: 0;
+  border: 0;
+  background: none;
   font-size: 10px;
+  font-weight: 400;
+  color: var(--ink-muted);
 }
 
 .palette button.tool:disabled .tool-name {
@@ -929,4 +936,19 @@ html.resizing * {
 .names-toggle[aria-pressed='true'] {
   background: var(--surface);
   border-color: var(--hairline);
+}
+
+/* The measured length, on the middle of the measure line (placed by the viewer). */
+.measure-label {
+  position: absolute;
+  transform: translate(-50%, calc(-100% - 6px));
+  padding: 1px 4px;
+  border: 1px solid var(--accent);
+  border-radius: 2px;
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+  pointer-events: none;
 }

@@ -14,13 +14,45 @@ function boxGeometry(w: number, h: number, d: number) {
   return g
 }
 
+/** A thin accent line drawn over everything: the measure line. */
+function overlayLines() {
+  const l = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ depthTest: false }))
+  l.renderOrder = 12
+  l.frustumCulled = false
+  l.visible = false
+  return l
+}
+
+/** Shows `l` as segments between point pairs; none: hides it. */
+function setLines(l: ReturnType<typeof overlayLines>, pairs: THREE.Vector3[]) {
+  l.visible = pairs.length > 0
+  if (!l.visible) return
+  l.geometry.dispose()
+  l.geometry = new THREE.BufferGeometry().setFromPoints(pairs)
+  l.material.color.copy(token('--accent'))
+}
+
+/** Light fills for what is selected (blue) and what clashes (red): the theme's colour faded
+ *  into the surface, so they suit light and dark. */
+const TINT = 0.55 // mixed in linear light, so it looks paler than the number suggests
+const selectTint = () => token('--surface').lerp(token('--accent'), TINT)
+const clashTint = (selected = false) => token('--surface').lerp(token('--redline'), selected ? 0.85 : TINT)
+
+const edgesOf = (mesh: THREE.Mesh) => (mesh.children[0] as THREE.LineSegments<THREE.EdgesGeometry, THREE.LineBasicMaterial>).material
+
 export class EquipmentLayer {
   readonly group = new THREE.Group()
+  private readonly measure = overlayLines()
   readonly preview: THREE.Mesh<THREE.BoxGeometry, THREE.MeshBasicMaterial>
   private readonly previewEdges: THREE.LineSegments<THREE.EdgesGeometry, THREE.LineBasicMaterial>
   private meshes = new Map<string, THREE.Mesh<THREE.BoxGeometry, THREE.MeshBasicMaterial>>()
   private hiddenKinds = new Set<Equipment['kind']>()
-  private selected = new Set<string>()
+  /** Ids of the selected items (a drag on one moves them all). */
+  selected = new Set<string>()
+  /** Placed items that run into the model or each other: drawn light red until moved clear. */
+  private clashing = new Set<string>()
+  /** Items being dragged, and whether where they are now is clear. */
+  private moving: { ids: string[]; clear: boolean } | null = null
   /** Only this storey's equipment shows; null: every storey's. */
   private storey: string | null = null
 
@@ -28,7 +60,7 @@ export class EquipmentLayer {
     this.group.name = 'equipment'
     this.preview = new THREE.Mesh(
       boxGeometry(1, 1, 1),
-      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.35, depthTest: false }),
+      new THREE.MeshBasicMaterial({ depthTest: false }),
     )
     this.previewEdges = new THREE.LineSegments(
       new THREE.EdgesGeometry(this.preview.geometry),
@@ -38,7 +70,7 @@ export class EquipmentLayer {
     this.preview.renderOrder = 10
     this.previewEdges.renderOrder = 11
     this.preview.visible = false
-    this.group.add(this.preview)
+    this.group.add(this.preview, this.measure)
   }
 
   /** Makes the scene match `list` (a handful of boxes: rebuilt from scratch). */
@@ -86,15 +118,26 @@ export class EquipmentLayer {
     this.restyle()
   }
 
-  /** Colours from the theme: diffusers light, AHUs darker, the selected ones in accent. */
+  /** Colours from the theme: diffusers light, AHUs darker; selected ones show by a light
+   *  accent tint and an accent outline, never a solid fill. */
   restyle() {
-    const ink = token('--ink')
     for (const [id, mesh] of this.meshes) {
       const kind = mesh.userData.kind as Equipment['kind']
-      const fill = this.selected.has(id) ? token('--accent') : kind === 'diffuser' ? token('--surface') : token('--rule')
-      mesh.material.color.copy(fill)
-      ;(mesh.children[0] as THREE.LineSegments<THREE.EdgesGeometry, THREE.LineBasicMaterial>).material.color.copy(ink)
+      const on = this.selected.has(id)
+      const clash = this.moving?.ids.includes(id) ? !this.moving.clear : this.clashing.has(id)
+      mesh.material.color.copy(clash ? clashTint(on) : on ? selectTint() : kind === 'diffuser' ? token('--surface') : token('--rule'))
+      edgesOf(mesh).color.copy(clash ? token('--redline') : on ? token('--accent') : token('--ink'))
     }
+  }
+
+  setClashing(ids: string[]) {
+    this.clashing = new Set(ids)
+    this.restyle()
+  }
+
+  /** Ids of every placed item. */
+  ids() {
+    return [...this.meshes.keys()]
   }
 
   /** The placed equipment under a ray, nearest first. */
@@ -104,19 +147,46 @@ export class EquipmentLayer {
     return hit ? { id: hit.object.userData.equipmentId as string, distance: hit.distance } : null
   }
 
-  /** Boxes of the placed equipment, to test new placements against. */
-  boxes(): THREE.Box3[] {
-    return [...this.meshes.values()].map((m) => new THREE.Box3().setFromObject(m, true))
+  /** A placed item's underside centre and size, to move it. */
+  get(id: string) {
+    const m = this.meshes.get(id)
+    if (!m) return null
+    const { width: w, height: h, depth: d } = m.geometry.parameters
+    return { at: m.position.clone(), size: { w, h, d } }
   }
 
-  /** Moves and sizes the preview; blue when clear, red when it clashes. */
+  /** Underside centres of the items on show, but for `except`: what snapping lines up with. */
+  centres(except: string[] = []): THREE.Vector3[] {
+    return [...this.meshes].filter(([id, m]) => m.visible && !except.includes(id)).map(([, m]) => m.position)
+  }
+
+  /** The measure line from `a` to `b`; null: none. */
+  showMeasure(a: THREE.Vector3 | null, b?: THREE.Vector3) {
+    setLines(this.measure, a && b ? [a, b] : [])
+  }
+
+  /** Boxes of the placed equipment, to test new placements against; `except`: the ones being moved. */
+  boxes(except: string[] = []): THREE.Box3[] {
+    return [...this.meshes]
+      .filter(([id]) => !except.includes(id))
+      .map(([, m]) => new THREE.Box3().setFromObject(m, true))
+  }
+
+  /** Moves and sizes the preview: it looks like a placed item, light red when it clashes. */
   showPreview(at: THREE.Vector3, size: Equipment['size'], clear: boolean) {
     this.preview.visible = true
     this.preview.position.copy(at)
     this.preview.scale.set(size.w, size.h, size.d)
-    const colour = clear ? token('--accent') : token('--redline')
-    this.preview.material.color.copy(colour)
-    this.previewEdges.material.color.copy(colour)
+    this.preview.material.color.copy(clear ? token('--surface') : clashTint())
+    this.previewEdges.material.color.copy(clear ? token('--ink') : token('--redline'))
+  }
+
+  /** Draws the items in `from` (id → underside centre) moved by `delta`, looking as they do
+   *  when placed, light red when they clash; a null delta puts them back as they were. */
+  dragTo(from: Map<string, THREE.Vector3>, delta: THREE.Vector3 | null, clear = true) {
+    for (const [id, at] of from) this.meshes.get(id)?.position.copy(at).add(delta ?? new THREE.Vector3())
+    this.moving = delta ? { ids: [...from.keys()], clear } : null
+    this.restyle()
   }
 
   hidePreview() {
@@ -131,4 +201,21 @@ export function isClear(at: THREE.Vector3, size: Equipment['size'], obstacles: T
     new THREE.Vector3(at.x + size.w / 2 - TOUCH, at.y + size.h - TOUCH, at.z + size.d / 2 - TOUCH),
   )
   return !obstacles.some((o) => o.intersectsBox(box))
+}
+
+/** Lines `at` up with the nearest of `targets` on each of `axes` the view shows, that is across
+ *  `normal`, when within `tol`. Moves `at` in place. */
+export function snapAlign(
+  at: THREE.Vector3,
+  targets: THREE.Vector3[],
+  normal: THREE.Vector3,
+  tol: number,
+  axes: ('x' | 'y' | 'z')[] = ['x', 'z'],
+) {
+  for (const a of axes) {
+    if (Math.abs(normal[a]) > 0.1) continue // the view's depth axis: not the cursor's
+    let best: THREE.Vector3 | null = null
+    for (const t of targets) if (Math.abs(t[a] - at[a]) <= tol && (!best || Math.abs(t[a] - at[a]) < Math.abs(best[a] - at[a]))) best = t
+    if (best) at[a] = best[a]
+  }
 }

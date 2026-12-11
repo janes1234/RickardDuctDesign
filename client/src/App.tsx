@@ -14,6 +14,7 @@ import { SystemStats } from './components/SystemStats'
 import { Splitter } from './components/Splitter'
 import { Toolbar } from './components/Toolbar'
 import { ToolPalette, type Tool } from './components/ToolPalette'
+import type { Measure } from './viewer/Viewer'
 import { UserInputs } from './components/UserInputs'
 import { ViewButtons } from './components/ViewButtons'
 import {
@@ -36,7 +37,8 @@ const INPUTS_KEY = 'duct-design:inputs'
 const PANELS_KEY = 'duct-design:panels'
 
 /** How far (m, east) a paste or duplicate lands from the original. */
-const PASTE_STEP = 1
+const SNAP_KEY = 'duct-design:snap'
+const PASTE_STEP = 1 // m between a group and its copy
 
 /** "D7" after the highest D number in use, so names stay unique after deletes. */
 function nextName(kind: EquipmentKind, list: Equipment[]) {
@@ -74,6 +76,13 @@ function placeSpec(kind: EquipmentKind, inputs: Inputs): PlaceSpec {
   }
 }
 
+/** "3.215 m (ΔX 3.000, ΔY 1.155)", with ΔZ only from a side. */
+function fmtMeasure(m: Measure) {
+  const parts = [`ΔX ${m.dx.toFixed(3)}`, `ΔY ${m.dy.toFixed(3)}`]
+  if (Math.abs(m.dz) >= 0.0005) parts.push(`ΔZ ${m.dz.toFixed(3)}`)
+  return `${m.d.toFixed(3)} m (${parts.join(', ')})`
+}
+
 /** The storeys as the panels need them. */
 const storeyList = (v: Viewer) => v.storeys.map((s) => ({ guid: s.guid, name: s.name, height: s.top - s.level, counts: s.counts }))
 
@@ -105,6 +114,8 @@ export default function App() {
   const clipboard = useRef<{ items: Equipment[]; pastes: number } | null>(null)
   const [panels, setPanels] = useState(() => load(PANELS_KEY, { left: 232, right: 288, leftOpen: true, rightOpen: true, leftTab: 'tree' as 'tree' | 'layers' }))
   const [preview, setPreview] = useState<'clear' | 'clash' | null>(null)
+  const [measure, setMeasure] = useState<Measure | null>(null)
+  const [snap, setSnap] = useState(() => localStorage.getItem(SNAP_KEY) !== 'off')
   const [hidden, setHidden] = useState<Set<string>>(new Set(HIDDEN_BY_DEFAULT))
   /** Elements hidden one by one in the model tree (local ids), mirrored from the viewer. */
   const [hiddenItems, setHiddenItems] = useState<Set<number>>(new Set())
@@ -139,6 +150,7 @@ export default function App() {
           return sel
         }),
       onPreview: setPreview,
+      onMeasure: setMeasure,
       onPlace: (kind: EquipmentKind, at: THREE.Vector3, storeyGuid: string) => {
         const { inputs, equipment } = latest.current
         const spec = placeSpec(kind, inputs)
@@ -152,6 +164,11 @@ export default function App() {
           airflowLps: kind === 'diffuser' ? inputs.diffuserAirflow : null,
         }
         setEquipment((list) => [...list, item])
+      },
+      onMove: (moves) => {
+        const to = new Map(moves.map((m) => [m.id, v.toIfc(m.at)]))
+        setEquipment((list) => list.map((e) => (to.has(e.id) ? { ...e, at: to.get(e.id)! } : e)))
+        setSelection({ kind: 'equipment', ids: [...to.keys()] })
       },
     })
     viewer.current = v
@@ -178,6 +195,15 @@ export default function App() {
   useEffect(() => {
     viewer.current?.setPlacing(placing ? placeSpec(placing, inputs) : null)
   }, [placing, inputs])
+
+  useEffect(() => {
+    viewer.current?.setMeasuring(tool === 'measure')
+  }, [tool])
+
+  useEffect(() => {
+    if (viewer.current) viewer.current.snap = snap
+    localStorage.setItem(SNAP_KEY, snap ? 'on' : 'off')
+  }, [snap])
 
   useEffect(() => {
     void viewer.current?.highlight(selection)
@@ -372,20 +398,23 @@ export default function App() {
 
   const selectedIds = selection?.kind === 'equipment' ? selection.ids : []
 
-  /** Adds copies of `items`, `step` metres east, with fresh names; selects the copies. */
-  const addCopies = (items: Equipment[], step: number) => {
+  /** Adds copies of `items`, `times` group-widths (plus a PASTE_STEP gap) east, so they never
+   *  land on the originals, with fresh names; selects the copies. */
+  const addCopies = (items: Equipment[], times: number) => {
     if (!items.length) return
-    const copies: Equipment[] = []
-    for (const e of items) {
-      copies.push({
-        ...e,
-        id: crypto.randomUUID(),
-        name: nextName(e.kind, [...equipment, ...copies]),
-        at: { ...e.at, x: e.at.x + step },
-      })
-    }
-    setEquipment([...equipment, ...copies])
-    setSelection({ kind: 'equipment', ids: copies.map((c) => c.id) })
+    const west = Math.min(...items.map((e) => e.at.x - e.size.w / 2))
+    const east = Math.max(...items.map((e) => e.at.x + e.size.w / 2))
+    // Right beside the originals; any that land in a wall show red, to be dragged clear.
+    const step = times * (east - west + PASTE_STEP)
+    const ids = items.map(() => crypto.randomUUID())
+    setEquipment((list) => {
+      const copies: Equipment[] = []
+      items.forEach((e, i) =>
+        copies.push({ ...e, id: ids[i], name: nextName(e.kind, [...list, ...copies]), at: { ...e.at, x: e.at.x + step } }),
+      )
+      return [...list, ...copies]
+    })
+    setSelection({ kind: 'equipment', ids })
   }
 
   const selectedItems = () => equipment.filter((e) => selectedIds.includes(e.id))
@@ -423,15 +452,18 @@ export default function App() {
           e.preventDefault()
           const c = clipboard.current
           c.pastes++
-          addCopies(c.items, c.pastes * PASTE_STEP)
+          addCopies(c.items, c.pastes)
         } else if (key === 'd' && selectedIds.length) {
           e.preventDefault() // the browser's bookmark
-          addCopies(selectedItems(), PASTE_STEP)
+          addCopies(selectedItems(), 1)
         }
         return
       }
       if (e.altKey) return
-      if (key === 'escape') {
+      if (key === 'f3') {
+        e.preventDefault() // the browser's find
+        setSnap((on) => !on)
+      } else if (key === 'escape') {
         if (tool !== 'select') setTool('select')
         else setSelection(null)
       } else if ((key === 'delete' || key === 'backspace') && selectedIds.length) {
@@ -440,6 +472,7 @@ export default function App() {
       else if (key === 'd') chooseTool('diffuser')
       else if (key === 'a') chooseTool('ahu')
       else if (key === 'r') chooseTool('duct')
+      else if (key === 'm') chooseTool('measure')
       else if (key === 'f' && hasModel) void viewer.current?.fit()
       else if (key === '3' && hasModel) void switchView('3d')
     }
@@ -459,6 +492,12 @@ export default function App() {
     ? planStorey
       ? `Placing ${placing === 'diffuser' ? 'diffusers' : 'an AHU'}: click to place.${preview === 'clash' ? ' Something is in the way here.' : ''} Esc to stop.${tooHigh}`
       : 'Placing works in the 2D views of a storey. Pick a storey and a side on the right.'
+    : tool === 'measure'
+      ? planStorey
+        ? measure
+          ? `${measure.live ? 'Measuring' : 'Measured'}: ${fmtMeasure(measure)}.${measure.live ? ' Click the second point.' : ' Click to measure again.'} Esc to stop.`
+          : 'Measure: click two points. Esc to stop.'
+        : 'Measuring works in the 2D views of a storey. Pick a storey and a side on the right.'
     : ducting
       ? 'Duct tool: drawing duct runs comes in the next step. Esc to stop.'
       : null
@@ -544,10 +583,10 @@ export default function App() {
           ])
         )}
       </aside>
-      <main className="workspace" data-placing={placing ? preview ?? 'none' : undefined}>
+      <main className="workspace" data-placing={placing ? preview ?? 'none' : undefined} data-measuring={tool === 'measure' || undefined}>
         <div ref={workspace} className="viewport" />
         <Toolbar hasModel={hasModel} busy={busy} onImport={importIfc} onExport={exportIfc} theme={theme} onTheme={toggleTheme} />
-        <ToolPalette tool={tool} disabled={!hasModel} onTool={chooseTool} />
+        <ToolPalette tool={tool} disabled={!hasModel} onTool={chooseTool} snap={snap} onSnap={() => setSnap(!snap)} />
         <ViewButtons view={view} focus={focus} disabled={!hasModel || busy} onView={switchView} onFit={() => void viewer.current?.fit()} />
         {!hasModel && !busy && (
           <div className="empty">
