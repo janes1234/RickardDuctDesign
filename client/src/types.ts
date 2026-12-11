@@ -87,12 +87,14 @@ export interface Equipment {
   rot?: number
 }
 
-/** A duct run drawn by the user: a centreline, IFC world coordinates (Z up), metres.
+/** A duct run (a branch) drawn by the user: a centreline, IFC world coordinates (Z up), metres.
  *  Kept on the client only until Design sizes it. */
 export interface Duct {
   id: string
   storeyGuid: string
   points: { x: number; y: number; z: number }[]
+  /** The branch's number (see branches.ts); each straight is a section of it. */
+  branch: number
 }
 
 /** The collapsible "User inputs" panel. */

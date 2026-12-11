@@ -1,15 +1,13 @@
-// Left panel, Layers tab: show or hide each IFC class of the model, and our own layers.
+// Left panel, Layers tab: show or hide each IFC class of the model. (Placed items and ducts are
+// hidden from the Tree tab.)
 import type { ModelInfo } from '../types'
 import { classLabel as label } from './ModelTree'
-
-/** Our layers, drawn by the app rather than the IFC. */
-const DESIGN_LAYERS = { diffuser: 'Diffusers', ahu: 'AHUs', duct: 'Ducts' } as const
 
 interface Props {
   info: ModelInfo | null
   /** The focused storey: only its classes and counts are listed. null: the whole building. */
   storey: { name: string; counts: Record<string, number> } | null
-  /** Hidden layer keys: IFC class names, or "design:diffuser" / "design:ahu" / "design:duct". */
+  /** Hidden IFC class names. */
   hidden: Set<string>
   onToggle: (keys: string[], visible: boolean) => void
 }
@@ -34,9 +32,6 @@ export function LayersPanel({ info, storey, hidden, onToggle }: Props) {
 
   return (
     <section className="panel layers" aria-label="Layers">
-      <ul>
-        {Object.entries(DESIGN_LAYERS).map(([kind, name]) => row(`design:${kind}`, name, 'Placed by you'))}
-      </ul>
       {model.length > 0 && (
         <>
           <div className="layers-head">

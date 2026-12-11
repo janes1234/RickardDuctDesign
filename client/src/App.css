@@ -42,13 +42,13 @@ html.resizing .app {
   top: var(--s3);
   left: var(--s3);
   gap: var(--s2);
-  padding-left: var(--s3);
-  padding-right: var(--s2);
+  padding-left: var(--s2);
+  padding-right: var(--s1);
 }
 
 /* The project pill: name and save state; opens the project menu. */
 .toolbar .project-pill {
-  height: 40px;
+  height: calc(var(--bar-h) - 8px);
   padding: 0 var(--s2) 0 var(--s3);
   gap: var(--s2);
   border: 0;
@@ -58,16 +58,18 @@ html.resizing .app {
   text-align: left;
 }
 
+/* Name and save state on one line, to fit the slim pill. */
 .project-pill-text {
   display: flex;
-  flex-direction: column;
+  align-items: baseline;
+  gap: var(--s2);
   line-height: 1.2;
   max-width: 220px;
 }
 
 .project-pill strong,
 .toolbar-name {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -118,7 +120,7 @@ html.resizing .app {
 }
 
 .toolbar-rename {
-  height: 40px;
+  height: calc(var(--bar-h) - 8px);
   width: 220px;
   padding: 0 var(--s3);
   border: 1px solid var(--accent);
@@ -176,76 +178,104 @@ html.resizing .app {
   gap: var(--s1);
 }
 
+/* The tool strip: a pill placed by useDockableToolbar. Its items are placed absolutely and moved
+   with transforms, so turning between upright and flat glides each one into the new line. */
 .palette {
-  /* Placed by ToolPalette in one of the slots of paletteSlots.ts; this is before it measures. */
-  top: 30%;
-  left: var(--s3);
-  flex-direction: column;
+  top: 0;
+  left: 0;
+  display: block;
+  padding: 0;
+  border-radius: 999px;
+  --dock-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-/* Lying flat along the top or bottom edge. */
-.palette[data-edge='top'],
-.palette[data-edge='bottom'] {
-  flex-direction: row;
+.palette[data-ready] {
+  transition:
+    width 320ms var(--dock-ease),
+    height 320ms var(--dock-ease),
+    transform 380ms var(--dock-ease),
+    box-shadow 200ms var(--dock-ease);
 }
 
-.palette-grip {
-  height: 20px;
-  border-color: transparent;
-  background: transparent;
-  cursor: grab;
-  touch-action: none;
+/* Dragging: it follows the pointer straight away, lifted off the drawing. */
+.palette[data-dragging] {
+  z-index: 5;
+  transition:
+    width 320ms var(--dock-ease),
+    height 320ms var(--dock-ease),
+    box-shadow 200ms var(--dock-ease);
+  box-shadow: 0 14px 34px rgb(0 0 0 / 0.22);
 }
 
-.palette-grip:active {
-  cursor: grabbing;
-}
-
-.palette[data-edge='top'] .palette-grip,
-.palette[data-edge='bottom'] .palette-grip {
-  width: 20px;
-  height: 28px;
-}
-
-/* Docking glide (ToolPalette's glide): the strip's own box is hidden while a stand-in box
-   reshapes from the old outline to the new one and the tools slide to their places. */
-.palette-box {
+.palette > :is(.palette-grip, .tool, .palette-sep) {
   position: absolute;
-  z-index: 3;
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-  border-radius: var(--r-lg);
-  box-shadow: var(--shadow-float);
-  pointer-events: none;
+  top: 0;
+  left: 0;
+  margin: 0;
 }
 
-.palette.gliding {
-  background: transparent;
+.palette[data-ready] > :is(.palette-grip, .tool, .palette-sep) {
+  transition:
+    transform 320ms var(--dock-ease),
+    width 320ms var(--dock-ease),
+    height 320ms var(--dock-ease);
+  /* Same timing as the pill's own size and no stagger: then every item stays inside the pill
+     the whole way while it turns. */
+}
+
+.palette button.tool {
+  width: var(--btn);
+  height: var(--btn);
+  border-radius: 999px;
+}
+
+.palette .palette-grip {
+  width: var(--btn);
+  height: var(--grip);
   border-color: transparent;
-  box-shadow: none;
-}
-
-.palette.gliding hr,
-.palette.gliding .names-toggle {
-  visibility: hidden;
-}
-
-.palette-grip {
-  height: 20px;
-  border-color: transparent;
   background: transparent;
+  border-radius: 999px;
+  color: var(--ink-muted);
   cursor: grab;
   touch-action: none;
 }
 
-.palette-grip:active {
+.palette[data-dragging] .palette-grip {
   cursor: grabbing;
 }
 
-.palette[data-edge='top'] .palette-grip,
-.palette[data-edge='bottom'] .palette-grip {
-  width: 20px;
-  height: 28px;
+.palette[aria-orientation='horizontal'] .palette-grip.palette-grip {
+  width: var(--grip);
+  height: var(--btn);
+}
+
+/* The dots run along the handle's long side. */
+.palette-grip svg {
+  transition: rotate 320ms var(--dock-ease);
+}
+
+.palette[aria-orientation='vertical'] .palette-grip svg {
+  rotate: 90deg;
+}
+
+.palette-sep {
+  width: calc(var(--btn) - 8px);
+  height: 1px;
+  background: var(--hairline);
+}
+
+.palette[aria-orientation='horizontal'] .palette-sep {
+  width: 1px;
+  height: calc(var(--btn) - 8px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .palette[data-ready],
+  .palette[data-ready] > *,
+  .palette-grip svg {
+    transition-duration: 1ms !important;
+    transition-delay: 0s !important;
+  }
 }
 
 .viewbar {
@@ -253,30 +283,25 @@ html.resizing .app {
   right: var(--s3);
 }
 
-/* The file bar and the view bar: the same 48px height, fully rounded. */
+/* The file bar and the view bar: --bar-h thick, like the tool strip, fully rounded. */
 .toolbar,
 .viewbar {
-  min-height: 48px;
+  height: var(--bar-h);
   border-radius: 999px;
 }
 
 .toolbar button,
 .viewbar button {
+  height: calc(var(--bar-h) - 8px);
   border-radius: 999px;
 }
 
 .viewbar {
-  padding: 3px var(--s2);
+  padding: 3px var(--s1);
 }
 
 .viewbar button.icon {
-  width: 40px;
-  height: 40px;
-}
-
-.viewbar svg {
-  width: 22px;
-  height: 22px;
+  width: calc(var(--bar-h) - 8px);
 }
 
 /* Back: a bare arrow, no box. */
@@ -285,19 +310,12 @@ html.resizing .app {
   background: transparent;
 }
 
-.palette hr,
 .viewbar hr {
   margin: 2px;
   border: 0;
   align-self: stretch;
   background: var(--hairline);
   width: 1px;
-}
-
-.palette[data-edge='left'] hr,
-.palette[data-edge='right'] hr {
-  width: auto;
-  height: 1px;
 }
 
 .palette button.tool,
@@ -1307,7 +1325,6 @@ input.num {
  * corner, its header row staying put. Width and height grow (not a scale), so the text never
  * stretches; the panel is small and floats over the canvas, so this layout is cheap. */
 .floating {
-  --pill-h: 32px;
   position: absolute;
   bottom: var(--s3);
   display: grid;
@@ -1670,10 +1687,6 @@ html.resizing * {
 }
 
 /* ── Tool names: float beside the strip (like labels on a drawing); the arrow hides them. */
-.palette button.tool {
-  position: relative;
-}
-
 .tool-name {
   position: absolute;
   left: calc(100% + 10px);
@@ -1716,22 +1729,60 @@ html.resizing * {
   right: calc(100% + 10px);
 }
 
-/* Lying flat, the names would overlap each other: the tooltips name the tools instead. */
+/* Lying flat with the names hidden: each shows on hover, away from the edge. */
 .palette[data-edge='top'] .tool-name,
-.palette[data-edge='bottom'] .tool-name,
-.palette[data-edge='top'] .names-toggle,
-.palette[data-edge='bottom'] .names-toggle {
-  display: none;
+.palette[data-edge='bottom'] .tool-name {
+  left: 50%;
+  transform: translateX(-50%);
 }
 
-.palette[data-names='false'] .tool-name {
+.palette[data-edge='top'] .tool-name {
+  top: calc(100% + 10px);
+}
+
+.palette[data-edge='bottom'] .tool-name {
+  top: auto;
+  bottom: calc(100% + 10px);
+}
+
+/* Lying flat with the names shown: each sits inside its button, after the icon, and the strip
+   grows to hold them (ToolPalette widens the buttons). */
+.palette[data-inline] button.tool {
+  justify-content: flex-start;
+  padding-left: calc((var(--btn) - 16px) / 2);
+}
+
+.palette[data-inline] .tool-name {
+  top: 50%;
+  bottom: auto;
+  left: calc(var(--btn) - 15px);
+  transform: translateY(-50%);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  pointer-events: none;
+}
+
+/* Inside the filled Design button: white like its icon. */
+.palette[data-inline] button.tool.primary .tool-name,
+.palette[data-inline] button.tool.primary .tool-name kbd {
+  color: var(--on-accent);
+}
+
+.palette[data-names='false'] .tool-name,
+.palette[data-dragging]:not([data-inline]) .tool-name {
   opacity: 0;
-  transform: translate(-6px, -50%);
   pointer-events: none;
   transition-duration: var(--t-exit);
 }
 
-/* The arrow sits under the strip and shows when the pointer comes to the strip. */
+.palette:not([data-dragging]) button.tool:is(:hover, :focus-visible) .tool-name {
+  opacity: 1;
+  transition-duration: var(--t-pop);
+}
+
+/* The arrow sits past the end of the strip (below it, or to its right lying flat; the strip
+   keeps room for it there) and shows when the pointer comes to the strip. */
 .names-toggle {
   position: absolute;
   top: calc(100% + 4px);
@@ -1747,6 +1798,20 @@ html.resizing * {
   transition: opacity var(--t-pop) var(--ease-out);
 }
 
+/* Lying flat: after the strip's end. */
+.palette[aria-orientation='horizontal'] .names-toggle {
+  top: 50%;
+  left: calc(100% + 4px);
+  translate: 0 -50%;
+  width: 18px;
+  height: 24px;
+}
+
+
+.palette[data-dragging] .names-toggle {
+  visibility: hidden;
+}
+
 .palette:hover .names-toggle,
 .names-toggle:focus-visible {
   opacity: 1;
@@ -1758,7 +1823,7 @@ html.resizing * {
   }
 }
 
-/* Extends the strip's hover area down to the arrow, so it stays while you reach for it.
+/* Extends the strip's hover area out to the arrow, so it stays while you reach for it.
    ::before, not ::after: it must paint under the arrow, or it takes the arrow's clicks. */
 .palette::before {
   content: '';
@@ -1769,6 +1834,17 @@ html.resizing * {
   height: 26px;
 }
 
+
+.palette[aria-orientation='horizontal']::before {
+  top: 0;
+  bottom: 0;
+  left: 100%;
+  right: auto;
+  width: 26px;
+  height: auto;
+}
+
+
 .names-arrow {
   display: grid;
   place-items: center;
@@ -1778,6 +1854,16 @@ html.resizing * {
 
 .names-arrow[data-open='false'] {
   transform: rotate(90deg);
+}
+
+/* The chevron points the way the names go: shown, back toward the strip; hidden, out to where
+   they appear. On the right edge they come out to the left, so it is mirrored there. */
+.palette[data-edge='right'] .names-arrow {
+  transform: rotate(90deg);
+}
+
+.palette[data-edge='right'] .names-arrow[data-open='false'] {
+  transform: rotate(-90deg);
 }
 
 .names-toggle[aria-pressed='true'] {

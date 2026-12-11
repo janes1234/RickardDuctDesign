@@ -35,6 +35,7 @@ import {
 } from './types'
 import { THEME_KEY } from './viewer/theme'
 import { HIDDEN_BY_DEFAULT, Viewer, type PlaceSpec } from './viewer/Viewer'
+import { nextBranch, numberBranches } from './branches'
 import './App.css'
 
 /** Side panel sections' starting heights (px): System stats on the left, Warnings on the right. */
@@ -142,6 +143,19 @@ export default function App() {
   const [hidden, setHidden] = useState<Set<string>>(new Set(HIDDEN_BY_DEFAULT))
   /** Elements hidden one by one in the model tree (local ids), mirrored from the viewer. */
   const [hiddenItems, setHiddenItems] = useState<Set<number>>(new Set())
+  /** Placed items and duct sections hidden from the tree (keys as in branches.ts / EquipmentLayer). */
+  const [hiddenDesign, setHiddenDesign] = useState<Set<string>>(new Set())
+  useEffect(() => viewer.current?.equipment.setHidden(hiddenDesign), [hiddenDesign, hasModel])
+  const toggleDesign = useCallback((keys: string[], visible: boolean) => {
+    setHiddenDesign((prev) => {
+      const next = new Set(prev)
+      for (const k of keys) {
+        if (visible) next.delete(k)
+        else next.add(k)
+      }
+      return next
+    })
+  }, [])
   const [tree, setTree] = useState<Map<string, TreeGroup[]>>(new Map())
   const [inputsOpen, setInputsOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
@@ -207,7 +221,7 @@ export default function App() {
       onRotate: (id, deg) => setEquipment((list) => list.map((e) => (e.id === id ? { ...e, rot: ((e.rot ?? 0) + deg + 360) % 360 } : e))),
       onDuctState: (drawing, snap) => setDuctState({ drawing, snap }),
       onDuct: (points, storeyGuid) =>
-        setDucts((list) => [...list, { id: crypto.randomUUID(), storeyGuid, points: points.map((p) => v.toIfc(p)) }]),
+        setDucts((list) => [...list, { id: crypto.randomUUID(), storeyGuid, points: points.map((p) => v.toIfc(p)), branch: nextBranch(list) }]),
     })
     viewer.current = v
     if (import.meta.env.DEV) Object.assign(window, { viewer: v }) // for poking at it in the console
@@ -362,7 +376,7 @@ export default function App() {
   // ── Projects ────────────────────────────────────────────────────────────────
   /** Puts a project's design in place and loads its IFC. `fromFile`: it matches its .rdd. */
   const startProject = async (p: ProjectMeta, ifc: Blob, fromFile = false) => {
-    const design = { equipment: p.design.equipment, ducts: p.design.ducts, inputs: { ...DEFAULT_INPUTS, ...p.design.inputs } }
+    const design = { equipment: p.design.equipment, ducts: numberBranches(p.design.ducts), inputs: { ...DEFAULT_INPUTS, ...p.design.inputs } }
     const started = fromFile ? { ...p, design, savedDesign: JSON.stringify(design), savedAt: p.modified } : { ...p, design }
     setEquipment(design.equipment)
     setDucts(design.ducts)
@@ -486,12 +500,7 @@ export default function App() {
 
   const toggleLayers = useCallback((keys: string[], visible: boolean) => {
     const v = viewer.current
-    for (const k of keys) {
-      if (k === 'design:duct') continue // no duct runs drawn yet: the toggle is ready for them
-      if (k.startsWith('design:')) v?.equipment.setKindVisible(k.slice(7) as EquipmentKind, visible)
-    }
-    const classes = keys.filter((k) => !k.startsWith('design:'))
-    if (v && classes.length) void v.setLayersVisible(classes, visible).then(() => setHiddenItems(new Set(v.hiddenItems)))
+    if (v && keys.length) void v.setLayersVisible(keys, visible).then(() => setHiddenItems(new Set(v.hiddenItems)))
     setHidden((prev) => {
       const next = new Set(prev)
       for (const k of keys) {
@@ -747,6 +756,9 @@ export default function App() {
                   storeys={storeys}
                   tree={tree}
                   equipment={equipment}
+                  ducts={ducts}
+                  hiddenDesign={hiddenDesign}
+                  onDesign={toggleDesign}
                   hiddenClasses={hidden}
                   hiddenItems={hiddenItems}
                   focus={focus}

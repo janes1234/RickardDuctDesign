@@ -19,6 +19,10 @@
   --s6: 24px;
   --row: 28px;
   --toolbar: 40px;
+  /* Floating pills over the canvas: the file bar, views and tool strip are a little thicker than
+     the Controls and User inputs pills. */
+  --bar-h: 40px;
+  --pill-h: 32px;
 
   /* Radius: hierarchical, never above 4px */
   --r-sm: 2px;

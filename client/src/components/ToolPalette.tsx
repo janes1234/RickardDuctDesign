@@ -1,10 +1,10 @@
-// Tool strip docked on an edge of the workspace (dragged by its grip between the slots in
-// paletteSlots.ts), always visible: Select, Diffuser,
-// AHU, Ducting, Measure, the Snap and Ortho toggles, and, set apart below them, Design (routes and sizes the ducts).
+// Tool strip docked on an edge of the workspace (dragged by its handle, see useDockableToolbar),
+// always visible: Select, Diffuser, AHU, Ducting, Measure, the Snap and Ortho toggles, and, set
+// apart after them, Design (routes and sizes the ducts). Every item is placed absolutely and moved
+// with a transform, so turning between upright and flat is a glide, not a jump.
 // Each tool has its name floating beside it; an arrow that shows on hover hides the names.
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { flushSync } from 'react-dom'
-import { DEFAULT_SLOT, edgeOf, isVertical, nearestSlot, slotBox, SLOTS, type Anchors, type Box, type Slot } from './paletteSlots'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useDockableToolbar } from './useDockableToolbar'
 import { AhuIcon, GripIcon, ObstacleIcon, ChevronIcon, DesignIcon, DiffuserIcon, DuctIcon, MeasureIcon, OrthoIcon, SelectIcon, SnapIcon } from './Icons'
 
 export type Tool = 'select' | 'diffuser' | 'ahu' | 'obstacle' | 'duct' | 'measure'
@@ -31,173 +31,120 @@ const TOOLS: { id: Tool; label: string; key: string; Icon: () => React.JSX.Eleme
 ]
 
 const NAMES_KEY = 'duct-design:tool-names'
-const SLOT_KEY = 'duct-design:tool-slot'
+const DOCK_KEY = 'duct-design:tool-dock'
+const AVOID = ['.toolbar', '.viewbar', '.floating-left', '.floating-right']
 
-
-/** The workspace's size and the other floating bars, relative to the workspace. */
-function anchorsOf(ws: HTMLElement): Anchors {
-  const r = ws.getBoundingClientRect()
-  const box = (sel: string): Box | null => {
-    const b = ws.querySelector(sel)?.getBoundingClientRect()
-    return b ? { x: b.left - r.left, y: b.top - r.top, w: b.width, h: b.height } : null
-  }
-  return { W: r.width, H: r.height, fileBar: box('.toolbar'), viewBar: box('.viewbar'), bottomLeft: box('.floating-left'), bottomRight: box('.floating-right') }
-}
+// Layout, in px from the pill's outer corner. THICK matches --bar-h in tokens.css.
+const THICK = 40
+const PAD = 4
+const BTN = THICK - 2 * PAD
+const GAP = 2
+const GRIP = 14
+const FIRST = PAD + GRIP + GAP
+const SEP = 7 // the room the line before Design takes
+const BORDER = 1 // children are placed from inside the pill's border
+const TUCK = 14 // a shown name's padding that overlaps the icon's room, lying flat
+const ARROW_ROOM = 26 // kept clear past the strip's end, for the names arrow
 
 export function ToolPalette({ tool, disabled, onTool, snap, onSnap, ortho, onOrtho, obstacles }: Props) {
-  const [names, setNames] = useState(() => localStorage.getItem(NAMES_KEY) !== 'off')
-  useEffect(() => localStorage.setItem(NAMES_KEY, names ? 'on' : 'off'), [names])
-  const [slot, setSlot] = useState<Slot>(() => {
-    const saved = localStorage.getItem(SLOT_KEY) as Slot
-    return SLOTS.includes(saved) ? saved : DEFAULT_SLOT
+  const [names, setNames] = useState(() => {
+    try {
+      return localStorage.getItem(NAMES_KEY) !== 'off'
+    } catch {
+      return true
+    }
   })
-  useEffect(() => localStorage.setItem(SLOT_KEY, slot), [slot])
-  const strip = useRef<HTMLDivElement>(null)
-  const drag = useRef<{ dx: number; dy: number; target: Slot } | null>(null)
-
-  /** The strip's size if it stood in slot `s` (upright on the sides, flat on top and bottom). */
-  const sizeIn = (s: Slot) => {
-    const b = strip.current!.getBoundingClientRect()
-    return isVertical(s) === isVertical(slot) ? { w: b.width, h: b.height } : { w: b.height, h: b.width }
-  }
-  const moveTo = (x: number, y: number) => {
-    strip.current!.style.left = `${x}px`
-    strip.current!.style.top = `${y}px`
-  }
-  const place = () => {
-    const ws = strip.current?.offsetParent as HTMLElement | null
-    if (!ws || drag.current) return
-    const b = slotBox(slot, sizeIn(slot), anchorsOf(ws))
-    moveTo(b.x, b.y)
-  }
-  const placeRef = useRef(place)
-  useLayoutEffect(() => {
-    placeRef.current = place
-    place()
-  })
-  // The other bars change size (a longer project name, the Controls panel opening): follow them.
   useEffect(() => {
-    const ws = strip.current?.offsetParent
-    if (!ws) return
-    const ro = new ResizeObserver(() => placeRef.current())
-    ro.observe(ws)
-    ws.querySelectorAll('.toolbar, .viewbar, .floating').forEach((e) => ro.observe(e))
-    return () => ro.disconnect()
-  }, [])
+    try {
+      localStorage.setItem(NAMES_KEY, names ? 'on' : 'off')
+    } catch {
+      // Not remembered; nothing lost.
+    }
+  }, [names])
 
-  /** Applies a change of the strip's place with a glide: each tool slides from where it was to
-   *  where it lands, while a stand-in box reshapes from the old outline to the new one. Nothing
-   *  fades; with reduced motion it just moves. */
-  const glide = (update: () => void) => {
-    const el = strip.current
-    const ws = el?.offsetParent as HTMLElement | null
-    if (!el || !ws || matchMedia('(prefers-reduced-motion: reduce)').matches) return update()
-    const kids = [...el.children].filter((k): k is HTMLElement => k instanceof HTMLButtonElement && !k.classList.contains('names-toggle'))
-    const from = el.getBoundingClientRect()
-    const was = kids.map((k) => k.getBoundingClientRect())
-    flushSync(update)
-    const to = el.getBoundingClientRect()
-    const timing = { duration: 320, easing: 'cubic-bezier(0.77, 0, 0.175, 1)' }
-    kids.forEach((k, i) => {
-      const now = k.getBoundingClientRect()
-      const dx = was[i].left - now.left
-      const dy = was[i].top - now.top
-      if (dx || dy) k.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], timing)
-    })
-    const w = ws.getBoundingClientRect()
-    const box = (r: DOMRect) => ({ left: `${r.left - w.left}px`, top: `${r.top - w.top}px`, width: `${r.width}px`, height: `${r.height}px` })
-    const stand = document.createElement('div')
-    stand.className = 'palette-box'
-    ws.appendChild(stand)
-    el.classList.add('gliding')
-    void stand
-      .animate([box(from), box(to)], { ...timing, fill: 'forwards' })
-      .finished.catch(() => {})
-      .finally(() => {
-        stand.remove()
-        el.classList.remove('gliding')
-      })
+  const tools = TOOLS.filter(({ id }) => obstacles || id !== 'obstacle')
+  const before = tools.length + 2 // the tools, Snap and Ortho; then the line, then Design
+  // The names' widths, for lying flat with the names shown inside the buttons.
+  const nameEls = useRef<(HTMLSpanElement | null)[]>([])
+  const [nameW, setNameW] = useState<number[]>([])
+  useLayoutEffect(() => {
+    const measure = () => setNameW(nameEls.current.map((e) => e?.offsetWidth ?? 0))
+    measure()
+    void document.fonts?.ready.then(measure)
+  }, [before])
+  /** Each item's start and width along the line (Design after the line), and the strip's length. */
+  const layout = (inline: boolean) => {
+    const starts: number[] = []
+    const widths: number[] = []
+    let p = FIRST
+    for (let i = 0; i <= before; i++) {
+      if (i === before) p += SEP
+      starts.push(p)
+      widths.push(inline ? BTN + (nameW[i] ?? 0) - TUCK : BTN)
+      p += widths[i] + GAP
+    }
+    return { starts, widths, long: p - GAP + PAD }
   }
+  const dock = useDockableToolbar({ storageKey: DOCK_KEY, thick: THICK, long: layout(false).long, flatLong: layout(names).long, endRoom: ARROW_ROOM, avoid: AVOID })
+  const { ref, vertical } = dock
+  const inline = !vertical && names
+  const line = layout(inline)
+  /** Where something `along` px down the line sits. */
+  const at = (along: number, across = PAD) => ({
+    transform: `translate(${(vertical ? across : along) - BORDER}px, ${(vertical ? along : across) - BORDER}px)`,
+  })
+  const item = (i: number) => ({ ...at(line.starts[i]), ...(vertical ? {} : { width: line.widths[i] }) })
 
-  const edge = edgeOf(slot)
   return (
-    <>
-    <div ref={strip} className="palette" role="toolbar" aria-label="Tools" aria-orientation={isVertical(slot) ? 'vertical' : 'horizontal'} data-edge={edge} data-names={names}>
-      <button
-        className="icon palette-grip"
-        title="Drag to move the tools; arrow keys move them between spots"
-        aria-label={`Move the tools (now ${slot.replace('-', ' ')})`}
-        onPointerDown={(e) => {
-          if (e.button !== 0) return
-          e.currentTarget.setPointerCapture(e.pointerId)
-          const b = strip.current!.getBoundingClientRect()
-          drag.current = { dx: e.clientX - b.left, dy: e.clientY - b.top, target: slot }
-        }}
-        onPointerMove={(e) => {
-          const d = drag.current
-          const ws = strip.current?.offsetParent as HTMLElement | null
-          if (!d || !ws) return
-          const r = ws.getBoundingClientRect()
-          const x = e.clientX - r.left - d.dx
-          const y = e.clientY - r.top - d.dy
-          moveTo(x, y)
-          const a = anchorsOf(ws)
-          const boxes = Object.fromEntries(SLOTS.map((s) => [s, slotBox(s, sizeIn(s), a)])) as Record<Slot, Box>
-          const b = strip.current!.getBoundingClientRect()
-          d.target = nearestSlot({ x: x + b.width / 2, y: y + b.height / 2 }, boxes)
-        }}
-        onPointerUp={() => {
-          const d = drag.current
-          drag.current = null
-          if (d && d.target !== slot) glide(() => setSlot(d.target))
-          else glide(place)
-        }}
-        onPointerCancel={() => {
-          drag.current = null
-          glide(place)
-        }}
-        onKeyDown={(e) => {
-          const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]
-          if (!step) return
-          e.preventDefault()
-          glide(() => setSlot(SLOTS[(SLOTS.indexOf(slot) + step + SLOTS.length) % SLOTS.length]))
-        }}
-      >
+    <div
+      ref={ref}
+      className="palette"
+      role="toolbar"
+      aria-label="Tools"
+      aria-orientation={vertical ? 'vertical' : 'horizontal'}
+      data-edge={dock.edge}
+      data-names={names}
+      data-inline={inline || undefined}
+      data-dragging={dock.dragging || undefined}
+      data-ready={dock.ready || undefined}
+      style={{ width: dock.w, height: dock.h, transform: `translate(${dock.x}px, ${dock.y}px)`, '--btn': `${BTN}px`, '--grip': `${GRIP}px` } as CSSProperties}
+    >
+      <button className="icon palette-grip" aria-label="Move toolbar" title="Drag to move the tools; arrow keys dock them on an edge" style={at(PAD)} {...dock.handle}>
         <GripIcon />
       </button>
-      {TOOLS.filter(({ id }) => obstacles || id !== 'obstacle').map(({ id, label, key, Icon }) => (
+      {tools.map(({ id, label, key, Icon }, i) => (
         <button
           key={id}
           className="icon tool"
+          style={item(i)}
           aria-pressed={tool === id}
           aria-label={label}
-          title={`${label} (${key})`}
           disabled={disabled && id !== 'select'}
           onClick={() => onTool(id)}
         >
           <Icon />
-          <span className="tool-name" aria-hidden>
+          <span className="tool-name" aria-hidden ref={(e) => void (nameEls.current[i] = e)}>
             {label} <kbd>{key}</kbd>
           </span>
         </button>
       ))}
-      <button className="icon tool" aria-pressed={snap} aria-label="Snap" title={`Snap: line items up with each other (F3), ${snap ? 'on' : 'off'}`} onClick={onSnap}>
+      <button className="icon tool" style={item(before - 2)} aria-pressed={snap} aria-label="Snap: line items up with each other" onClick={onSnap}>
         <SnapIcon />
-        <span className="tool-name" aria-hidden>
+        <span className="tool-name" aria-hidden ref={(e) => void (nameEls.current[before - 2] = e)}>
           Snap <kbd>F3</kbd>
         </span>
       </button>
-      <button className="icon tool" aria-pressed={ortho} aria-label="Ortho" title={`Ortho: duct straights along X or Y only (F8), ${ortho ? 'on' : 'off'}`} onClick={onOrtho}>
+      <button className="icon tool" style={item(before - 1)} aria-pressed={ortho} aria-label="Ortho: duct straights along X or Y only" onClick={onOrtho}>
         <OrthoIcon />
-        <span className="tool-name" aria-hidden>
+        <span className="tool-name" aria-hidden ref={(e) => void (nameEls.current[before - 1] = e)}>
           Ortho <kbd>F8</kbd>
         </span>
       </button>
-      <hr />
+      <span className="palette-sep" style={at(line.starts[before] - SEP - GAP + (SEP + GAP - 1) / 2, PAD + 4)} />
       {/* Not wired yet: routes and sizes the ducts in a later step. */}
-      <button className="icon tool primary" disabled={disabled} aria-label="Design" title="Design the ducts (coming next)" onClick={() => {}}>
+      <button className="icon tool primary" style={item(before)} disabled={disabled} aria-label="Design the ducts (coming next)" onClick={() => {}}>
         <DesignIcon />
-        <span className="tool-name" aria-hidden>
+        <span className="tool-name" aria-hidden ref={(e) => void (nameEls.current[before] = e)}>
           Design
         </span>
       </button>
@@ -213,6 +160,5 @@ export function ToolPalette({ tool, disabled, onTool, snap, onSnap, ortho, onOrt
         </span>
       </button>
     </div>
-    </>
   )
 }

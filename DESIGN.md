@@ -485,7 +485,8 @@ Radius is hierarchical and small, because drafting is square:
 - `sm` (2px) for controls: buttons, inputs, tool buttons, tooltips.
 - `md` (4px) for containers: panels, dialogs, banners.
 - `lg` (10px) only for what floats over the canvas: the file bar, tool strip, view cube bar,
-  status message and the Controls / User inputs panels. Their buttons take 6px to follow it.
+  status message and the Controls / User inputs panels (Controls and User inputs `--pill-h`, 32px, thick; the file bar, view bar and tool strip `--bar-h`, 40px; those three are
+  full pills). Their buttons take 6px to follow it.
   The launcher's drop zone, cards and recents list take `lg` too, with 6px buttons.
 - The file bar and the view bar are `full` pills, both 48px tall, with round buttons. The view
   bar's buttons are 40px with 22px icons; each side view's cube fills the face it shows in
@@ -510,11 +511,17 @@ input and result.
 - **Plan arrival:** the plan fades in over 150ms when it loads while the tab is open; a plan
   already in memory appears with no fade. Import shows a 2px accent bar, only after 150ms.
 - **Drop target:** dashed accent outline fades in over 120ms while a file is dragged over.
-- **Tool strip docking:** the strip is dragged by its grip, with no preview. Let go, it glides to
-  the nearest of twelve spots (three per edge, beside the other bars; upright on the sides, flat
-  on top and bottom): each tool slides to its new place while the strip's outline reshapes from
-  the old shape to the new, 320ms on the in-out curve. Nothing fades or jumps; everything stays
-  fully visible. Arrow keys on the grip step through the spots the same way.
+- **Tool strip docking:** the strip (a full pill) is dragged by its grip, with no preview, and
+  docks on the nearest edge, 12px in (in line with the other bars): upright on the sides, flat on top and bottom. Along the edge
+  it stays where dropped (centred if within 48px of the middle) and slides clear of the other bars.
+  It turns as soon as the nearest edge changes, mid-drag: each tool glides to its place in the new
+  line while the pill reshapes, both 320ms (never leaving the pill), on
+  `cubic-bezier(0.2, 0.8, 0.2, 1)`. It lifts its shadow while dragged and glides home (380ms) on
+  release. Nothing fades or jumps. Arrow keys on the grip dock it, centred, on that edge.
+- **Tool names:** shown or hidden by the arrow past the strip's end (the strip keeps room for it
+  there, so it never lands on another bar). Upright, the names float beside the strip, away from
+  the edge; lying flat, each sits inside its button after the icon and the strip grows to hold
+  them. Hidden, a tool's name shows on hover, away from the edge.
 - **Easing:** one strong ease-out, `cubic-bezier(0.23, 1, 0.32, 1)`, for enters *and*
   exits; exits are faster, never `ease-in`. `linear` only for the progress bar. No springs
   or bounce.

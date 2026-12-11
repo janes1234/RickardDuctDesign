@@ -160,7 +160,8 @@ export class EquipmentLayer {
   private readonly previewEdges: THREE.LineSegments<THREE.EdgesGeometry, THREE.LineDashedMaterial>
   private previewSize = ''
   private meshes = new Map<string, THREE.Mesh<THREE.BoxGeometry, THREE.MeshBasicMaterial>>()
-  private hiddenKinds = new Set<Equipment['kind']>()
+  /** Hidden by the tree: placed items by id, duct sections as "ductId:index" (branches.ts). */
+  private hidden = new Set<string>()
   /** Ids of the selected items (a drag on one moves them all). */
   selected = new Set<string>()
   /** Placed items that run into the model or each other: drawn light red until moved clear. */
@@ -172,7 +173,7 @@ export class EquipmentLayer {
   /** The user's duct runs, one box per straight. */
   private readonly ducts = new THREE.Group()
   /** Duct centrelines (viewer axes) with their storey, for flex links and starting branches. */
-  private segs: { a: THREE.Vector3; b: THREE.Vector3; storeyGuid: string; id: string }[] = []
+  private segs: { a: THREE.Vector3; b: THREE.Vector3; storeyGuid: string; id: string; section: number }[] = []
   /** Flex from each diffuser in reach to its duct: ribbed foil tubes. */
   private readonly flex = new THREE.Group()
   private readonly flexMaterial = new THREE.MeshBasicMaterial({ map: ribTexture(), color: '#c4c9cf' })
@@ -248,15 +249,15 @@ export class EquipmentLayer {
       m.material.dispose()
     }
     this.ducts.clear()
-    this.segs = runs.flatMap((r) => r.points.slice(1).map((b, i) => ({ a: r.points[i], b, storeyGuid: r.storeyGuid, id: r.id })))
-    for (const { a, b, storeyGuid, id } of this.segs) {
+    this.segs = runs.flatMap((r) => r.points.slice(1).map((b, i) => ({ a: r.points[i], b, storeyGuid: r.storeyGuid, id: r.id, section: i })))
+    for (const { a, b, storeyGuid, id, section } of this.segs) {
       // Overlapping by half a size at each end, so bends close up.
       const g = new THREE.BoxGeometry(DUCT_SIZE, DUCT_SIZE, a.distanceTo(b) + DUCT_SIZE)
       const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: hvacTint('duct') }))
       mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(g), new THREE.LineBasicMaterial({ color: token('--accent') })))
       mesh.position.copy(a).add(b).multiplyScalar(0.5)
       mesh.lookAt(b)
-      mesh.userData = { storeyGuid, ductId: id }
+      mesh.userData = { storeyGuid, ductId: id, section }
       this.ducts.add(mesh)
     }
     this.updateVisible()
@@ -366,16 +367,17 @@ export class EquipmentLayer {
 
   private updateVisible() {
     for (const mesh of this.meshes.values()) {
-      const { kind, storeyGuid } = mesh.userData as { kind: Equipment['kind']; storeyGuid: string }
-      mesh.visible = !this.hiddenKinds.has(kind) && (this.storey === null || storeyGuid === this.storey)
+      const { equipmentId, storeyGuid } = mesh.userData as { equipmentId: string; storeyGuid: string }
+      mesh.visible = !this.hidden.has(equipmentId) && (this.storey === null || storeyGuid === this.storey)
     }
-    for (const m of this.ducts.children) m.visible = this.storey === null || m.userData.storeyGuid === this.storey
+    for (const m of this.ducts.children)
+      m.visible = !this.hidden.has(`${m.userData.ductId}:${m.userData.section}`) && (this.storey === null || m.userData.storeyGuid === this.storey)
     this.updateLinks()
   }
 
-  setKindVisible(kind: Equipment['kind'], visible: boolean) {
-    if (visible) this.hiddenKinds.delete(kind)
-    else this.hiddenKinds.add(kind)
+  /** Hides these placed items and duct sections (keys as in `hidden`); shows the rest. */
+  setHidden(keys: Set<string>) {
+    this.hidden = new Set(keys)
     this.updateVisible()
   }
 

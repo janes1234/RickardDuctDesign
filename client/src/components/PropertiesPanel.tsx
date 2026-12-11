@@ -263,13 +263,13 @@ function DuctProperties({ runs, storeyName, onDelete }: { runs: Duct[]; storeyNa
   return (
     <>
       <div className="props-head">
-        <span className="props-class">Duct run</span>
-        <span className="props-name">{runs.length > 1 ? `${runs.length} runs` : 'Not sized yet'}</span>
+        <span className="props-class">Duct branch</span>
+        <span className="props-name">{runs.length > 1 ? `${runs.length} branches` : `Branch ${runs[0].branch}`}</span>
       </div>
       <Rows
         rows={[
           ['Storey', runs.length === 1 ? storeyName(runs[0].storeyGuid) : null],
-          ['Straights', runs.reduce((n, r) => n + r.points.length - 1, 0)],
+          ['Sections', runs.reduce((n, r) => n + r.points.length - 1, 0)],
           ['Length (m)', length.toFixed(2)],
           ['Centreline level (m)', runs.length === 1 ? runs[0].points[0].z.toFixed(2) : null],
         ]}
